@@ -6,6 +6,8 @@ import ExcelJS from "exceljs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import { createThread, ensureWorkspace, getRun, getRunAction, loadThread } from "../agent/store.ts";
+import { buildRunTrace } from "../agent/telemetry.ts";
+import { readTrace } from "../agent/trace.ts";
 import { WorkSources } from "../work/sources.ts";
 import { SelectiveWorkbook } from "../work/selectiveWorkbook.ts";
 import { loadWorkbook } from "../work/mapping.ts";
@@ -374,3 +376,266 @@ it("keeps the original submission drainable when a duplicate submission is rejec
   finish(success()); await first; await drain;
   expect(drained).toBe(true); expect(getRun(db, runId).status).toBe("completed");
 });
+
+/** A scripted model: each chat turn takes the next decision and records the context it was given. */
+const scripted = (...decisions: (object | Error)[]) => {
+  const prompts: Record<string, unknown>[] = [];
+  const converse = vi.fn(async (_system: string, prompt: string) => {
+    prompts.push(JSON.parse(prompt)); const next = decisions.shift();
+    if (!next || next instanceof Error) throw next ?? new Error("no scripted decision");
+    return JSON.stringify(next);
+  });
+  return { converse, prompts };
+};
+const chatFlow = (tools: BusinessTool[], converse: ReturnType<typeof scripted>["converse"], timeout = 1000) => new BusinessFlow(db, tools, join(folder, "output"), emit, async (bytes, sheet) => { if (sheet) await (await SelectiveWorkbook.open(bytes)).loadSheet(sheet); else await loadWorkbook(bytes); }, timeout, converse);
+const followUp = (): ToolResult => ({ status: "needs_input", code: "MEMO_NEEDED", step: "check", question: "메모와 승인이 필요합니다.", fields: [{ key: "memo", label: "메모", type: "text", required: true }, { key: "approve", label: "최종 승인", type: "text", required: true, confirm: "승인", manualOnly: true }] });
+
+it("answers a chat question without replacing the pending action or running the tool", async () => {
+  tool.execute = vi.fn(async () => followUp()); const model = scripted({ kind: "reply", message: "메모는 결과에 기록됩니다." });
+  flow = chatFlow([tool], model.converse); const runId = start();
+  await flow.submit(runId, getRunAction(db, runId)!.id, input);
+  const action = getRunAction(db, runId)!; emit.mockReset();
+  await flow.workflows()[0].resume!(runId, "메모는 왜 필요해?").done;
+  expect(getRunAction(db, runId)!.id).toBe(action.id);
+  expect(getRun(db, runId).status).toBe("waiting_user");
+  expect(tool.execute).toHaveBeenCalledTimes(1);
+  expect(model.prompts[0]).toMatchObject({ step: "check", code: "MEMO_NEEDED", userText: "메모는 왜 필요해?", fields: [{ key: "memo", kind: "text", askedNow: true }] });
+  expect(JSON.stringify(model.prompts[0].fields)).not.toContain("approve");
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "ask_user", payload: { question: "메모는 결과에 기록됩니다.", action: expect.objectContaining({ id: action.id }) } }));
+  expect(loadThread(db, threadId).messages.slice(-2).map((message) => [message.role, message.content])).toEqual([["user", "메모는 왜 필요해?"], ["assistant", "메모는 결과에 기록됩니다."]]);
+});
+
+it("exports the trajectory of a tool that opts in, with text only as the content mode allows, and nothing for one that does not", async () => {
+  const options = { userId: "u", identityKey: "key", contentMode: "internal_full" as const, environment: "test", tenantId: "t", resource: {} };
+  const drive = async () => {
+    tool.execute = vi.fn().mockResolvedValueOnce(followUp()).mockResolvedValue(success());
+    const model = scripted({ kind: "reply", message: "메모는 결과에 기록됩니다." }, { kind: "set_inputs", patch: { memo: "확인함 1,234,567원" } });
+    flow = chatFlow([tool], model.converse); const runId = start();
+    await flow.submit(runId, getRunAction(db, runId)!.id, input);
+    await flow.workflows()[0].resume!(runId, "메모는 왜 필요해?").done;
+    await flow.workflows()[0].resume!(runId, "메모는 확인함 1,234,567원으로").done;
+    expect(getRun(db, runId).status).toBe("completed");
+    return runId;
+  };
+  expect(buildRunTrace(db, await drive(), options)).toBeUndefined();
+  await flow.stop(); tool.telemetry = "trajectory"; threadId = createThread(db, "default").id;
+  const exported = await drive();
+  const built = buildRunTrace(db, exported, { ...options, contentMode: "ops" })!;
+  const text = JSON.stringify(built.payload);
+  const names = (built.payload as { resourceSpans: { scopeSpans: { spans: { name: string }[] }[] }[] }).resourceSpans[0].scopeSpans[0].spans.map((span) => span.name);
+  expect(names).toEqual(["business.fixture", "stop.INPUT", "submit", "execute", "stop.MEMO_NEEDED", "wait.after_reply", "turn.chat", "submit", "execute", "turn.chat"]);
+  expect(text).toContain('"INPUT>MEMO_NEEDED"'); expect(text).toContain('"reply>set_inputs"'); expect(text).toContain('"memo"');
+  // In ops mode what was said is only a hash: nothing Korean, none of the digits typed in chat, no file name.
+  expect(text).not.toMatch(/[가-힣]/); expect(text).not.toContain("1,234,567"); expect(text).not.toContain("source.xlsx"); expect(text).toContain("hmac-sha256:");
+  // internal_full carries the request, the chat, the model reply and the question as written; file names and patch values stay structured-out.
+  const full = JSON.stringify(buildRunTrace(db, exported, options)!.payload);
+  for (const said of ["테스트 엑셀 만들어줘", "메모는 왜 필요해?", "메모는 결과에 기록됩니다.", "메모와 승인이 필요합니다.", "메모는 확인함 1,234,567원으로", "테스트 업무 완료"]) expect(full).toContain(said);
+  expect(built.terminal).toBe(true); expect(built.scores.map((score) => [score.name, score.value])).toEqual([["runtime/completed", 1], ["business/stops", 2], ["business/executions", 2], ["business/failures", 0], ["business/turns", 2], ["business/turns_rejected", 0]]);
+});
+
+it("applies a chat answer through the tool, but never a person-only approval or a fixed base input", async () => {
+  tool.execute = vi.fn(async () => followUp());
+  const model = scripted({ kind: "set_inputs", patch: { approve: true } }, { kind: "set_inputs", patch: { businessDate: "2026-10-16" } }, { kind: "set_inputs", patch: { memo: "확인함" } });
+  flow = chatFlow([tool], model.converse); const runId = start();
+  await flow.submit(runId, getRunAction(db, runId)!.id, input);
+  const action = getRunAction(db, runId)!;
+  await flow.workflows()[0].resume!(runId, "좋아 승인해").done;
+  await flow.workflows()[0].resume!(runId, "기준일을 16일로 바꿔").done;
+  expect(tool.execute).toHaveBeenCalledTimes(1);
+  expect(getRunAction(db, runId)!.id).toBe(action.id);
+  expect(loadThread(db, threadId).messages.at(-1)!.content).toContain("대화로 바꿀 수 없는 항목");
+  await flow.workflows()[0].resume!(runId, "메모는 확인함으로").done;
+  expect(tool.execute).toHaveBeenCalledTimes(2);
+  expect(tool.execute).toHaveBeenLastCalledWith(expect.objectContaining({ values: { businessDate: "2026-10-15", memo: "확인함" } }));
+  expect(loadThread(db, threadId).messages.map((message) => message.content)).toContain("다음 내용을 반영해 다시 확인합니다.\n메모: 확인함");
+});
+
+it("keeps the card and answers when the model fails, and drops a reply that arrives after cancellation", async () => {
+  tool.execute = vi.fn(async () => followUp()); const model = scripted(new Error("gateway down"));
+  flow = chatFlow([tool], model.converse); const runId = start();
+  await flow.submit(runId, getRunAction(db, runId)!.id, input);
+  const action = getRunAction(db, runId)!;
+  await flow.workflows()[0].resume!(runId, "이건 뭐야").done;
+  expect(getRunAction(db, runId)!.id).toBe(action.id);
+  expect(loadThread(db, threadId).messages.at(-1)!.content).toContain("메시지를 처리하지 못했습니다");
+  let release!: (value: string) => void;
+  model.converse.mockImplementationOnce(() => new Promise<string>((resolve) => { release = resolve; }));
+  const late = flow.workflows()[0].resume!(runId, "메모는 늦은 답으로").done;
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  flow.cancel(runId); release(JSON.stringify({ kind: "set_inputs", patch: { memo: "늦은 답" } })); await late;
+  expect(getRun(db, runId).status).toBe("cancelled");
+  expect(tool.execute).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the original reason, the inputs and the stop location when a failure cannot be recovered here", async () => {
+  tool.execute = vi.fn(async (): Promise<ToolResult> => ({ status: "failed", message: "기준일 자료가 아닙니다.", recovery: "new_run", step: "evidence", trace: [{ step: "evidence", ms: 3 }] }));
+  vi.mocked(tool.execute).mockResolvedValueOnce(followUp());
+  const model = scripted({ kind: "reply", message: "기준일 자료가 아니어서 멈췄습니다." });
+  flow = chatFlow([tool], model.converse); const runId = start();
+  await flow.submit(runId, getRunAction(db, runId)!.id, input);
+  const answered = { ...input, values: { ...input.values, memo: "확인", approve: "승인" } };
+  await flow.submit(runId, getRunAction(db, runId)!.id, answered);
+  const action = getRunAction(db, runId) as BusinessAction;
+  expect(getRun(db, runId).status).toBe("waiting_user");
+  expect(action.question).toContain("기준일 자료가 아닙니다.");
+  expect(action.question).toContain("새 작업으로 시작해 주세요");
+  expect(action.input).toEqual(answered);
+  expect(action.lockedKeys).toEqual(expect.arrayContaining(["businessDate", "source"]));
+  expect(readTrace(db, runId).filter((event) => event.payload.phase === "execute").at(-1)?.payload).toMatchObject({ outcome: "failed", step: "evidence", recovery: "new_run", steps: [{ step: "evidence", ms: 3 }] });
+  await flow.workflows()[0].resume!(runId, "왜 멈췄어?").done;
+  expect(model.prompts[0]).toMatchObject({ step: "evidence", lastError: "기준일 자료가 아닙니다." });
+  expect(tool.execute).toHaveBeenCalledTimes(2);
+});
+
+it("reopens the sources for correction when the very first run rejects them, instead of forcing a new task", async () => {
+  vi.mocked(tool.execute).mockResolvedValueOnce({ status: "failed", message: "기준일 자료가 아닙니다.", recovery: "new_run", step: "evidence" });
+  const runId = start(); await flow.submit(runId, getRunAction(db, runId)!.id, input);
+  const action = getRunAction(db, runId) as BusinessAction;
+  expect(action.question).toContain("기준일 자료가 아닙니다.");
+  expect(action.question).toContain("고친 뒤 다시 실행");
+  expect(action.lockedKeys).toEqual([]);
+  await flow.submit(runId, action.id, { ...input, values: { businessDate: "2026-10-16" } });
+  expect(tool.execute).toHaveBeenLastCalledWith(expect.objectContaining({ values: { businessDate: "2026-10-16" } }));
+  expect(getRun(db, runId).status).toBe("completed");
+});
+
+/** Registers extra workbooks next to source.xlsx and returns all connected files by name. */
+const connect = async (...names: string[]) => {
+  const sources = new WorkSources(db);
+  for (const name of names) { await writeFile(join(folder, name), output); await sources.register([join(folder, name)], "file"); }
+  const files = (await Promise.all(sources.list().map((source) => sources.files(source.id)))).flat();
+  return (name: string) => files.find((file) => file.name === name)!;
+};
+const begin = async () => { const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text: "테스트" }); await done; return runId; };
+const byName = (pattern: RegExp): BusinessTool["suggestFiles"] => (files) => ({ candidates: { source: files.flatMap((file, index) => pattern.test(file.name) ? [index] : []) }, context: { rule: String(pattern) } });
+
+it("starts by looking through connected sources and prefills only a file that is clearly the one", async () => {
+  const file = await connect("other.xlsx"); tool.suggestFiles = byName(/^source/);
+  const runId = await begin(); const action = getRunAction(db, runId) as BusinessAction;
+  expect(getRun(db, runId).status).toBe("waiting_user");
+  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
+  expect(action.fileSearch).toEqual({ connected: true, problems: [], fields: { source: { status: "found", candidates: [file("source.xlsx")] } } });
+  expect(tool.execute).not.toHaveBeenCalled();
+  expect(readTrace(db, runId).find((event) => event.payload.phase === "discover")?.payload).toMatchObject({ connected: true, fields: { source: { status: "found", candidates: 1 } } });
+  await flow.submit(runId, action.id, { ...action.input, values: input.values });
+  expect(getRun(db, runId).status).toBe("completed");
+  expect((getRunAction(db, runId) as BusinessAction | undefined)?.fileSearch).toBeUndefined();
+});
+
+it("answers a question about the finished result from its record instead of opening a new run's card", async () => {
+  const { converse, prompts } = scripted({ kind: "reply", message: "총 원화는 100원입니다." }, { kind: "retry" }, new Error("down"));
+  flow = chatFlow([tool], converse);
+  const first = await begin(); await flow.submit(first, (getRunAction(db, first) as BusinessAction).id, input);
+  expect(getRun(db, first).status).toBe("completed"); expect(converse).not.toHaveBeenCalled();
+  const start = async (text: string) => { const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text }); await done; return runId; };
+  const asked = await start("총 원화 합계는 얼마야?");
+  expect(getRun(db, asked).status).toBe("abstained"); expect(getRunAction(db, asked)).toBeUndefined();
+  expect(prompts[0]).toMatchObject({ userText: "총 원화 합계는 얼마야?", checks: expect.any(Array) }); expect(String(prompts[0].result)).toContain("완성 파일");
+  expect(tool.execute).toHaveBeenCalledTimes(1);
+  // A new-run request, and a model failure, both open the card as before.
+  for (const text of ["내일 날짜로 다시 만들어줘", "합계 알려줘"]) { const runId = await start(text); expect(getRun(db, runId).status).toBe("waiting_user"); flow.cancel(runId); }
+});
+
+it("leaves several candidates for the person unless the model can name one from the file names", async () => {
+  const file = await connect("source-old.xlsx"); tool.suggestFiles = byName(/^source/);
+  let runId = await begin(); let action = getRunAction(db, runId) as BusinessAction;
+  expect(action.input.files).toEqual({});
+  expect(action.fileSearch!.fields.source).toEqual({ status: "choose", candidates: [file("source-old.xlsx"), file("source.xlsx")] });
+  flow.cancel(runId);
+  const model = scripted({ picks: { source: ["c1"] }, reasons: { source: "이름에 old가 없는 최신 파일" } }, { picks: { source: ["c9"] } }, { picks: { source: ["c0", "c1"] } });
+  flow = chatFlow([tool], model.converse);
+  runId = await begin(); action = getRunAction(db, runId) as BusinessAction;
+  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
+  expect(action.fileSearch!.fields.source).toMatchObject({ status: "suggested", reason: "이름에 old가 없는 최신 파일" });
+  expect(model.prompts[0]).toMatchObject({ context: { rule: "/^source/" }, fields: [{ key: "source", multiple: false, candidates: [{ id: "c0", path: "source-old.xlsx" }, { id: "c1", path: "source.xlsx" }] }] });
+  // A pick outside the candidates, or two files for a single-file field, is not accepted.
+  for (let attempt = 0; attempt < 2; attempt++) { flow.cancel(runId); runId = await begin(); expect((getRunAction(db, runId) as BusinessAction).input.files).toEqual({}); }
+});
+
+it("looks again from the card, keeping a manual pick and replacing only what an earlier look filled in", async () => {
+  let file = await connect(); tool.suggestFiles = byName(/^source/); tool.defaults = () => ({ businessDate: "2026-10-15" });
+  const runId = await begin(); let action = getRunAction(db, runId) as BusinessAction;
+  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
+  file = await connect("source-new.xlsx", "manual.xlsx");
+  await flow.findSources(runId, action.id, { values: { businessDate: "2026-10-20" }, files: action.input.files });
+  action = getRunAction(db, runId) as BusinessAction;
+  expect(action.input).toEqual({ values: { businessDate: "2026-10-20" }, files: {} });
+  expect(action.fileSearch!.fields.source.status).toBe("choose");
+  await flow.findSources(runId, action.id, { values: action.input.values, files: { source: [file("manual.xlsx")] } });
+  action = getRunAction(db, runId) as BusinessAction;
+  expect(action.input.files).toEqual({ source: [file("manual.xlsx")] });
+  await flow.submit(runId, action.id, action.input);
+  await expect(flow.findSources(runId, action.id, action.input)).rejects.toThrow();
+});
+
+it("reports no connected folder and an unreadable one without failing the start", async () => {
+  const sources = new WorkSources(db); for (const source of sources.list()) sources.remove(source.id);
+  tool.suggestFiles = byName(/^source/);
+  let runId = await begin();
+  expect((getRunAction(db, runId) as BusinessAction).fileSearch).toEqual({ connected: false, problems: [], fields: { source: { status: "none", candidates: [] } } });
+  flow.cancel(runId);
+  await sources.register([folder], "folder"); await rm(join(folder, "source.xlsx"));
+  db.prepare("UPDATE work_sources SET path = ? WHERE kind = 'folder'").run(join(folder, "missing"));
+  runId = await begin();
+  expect((getRunAction(db, runId) as BusinessAction).fileSearch).toMatchObject({ connected: true, problems: [expect.stringContaining("business-tool-")], fields: { source: { status: "none" } } });
+});
+
+it("names daily cash candidates from the work date and the usual document names", () => {
+  const files = ["261013_자금현황표[KC].xlsx", "261012_자금현황표[KC].xlsx", "10월 3주 주간자금계획.xlsx", "2026 일일자금일보.xlsx", "기타.xlsx"].map((name) => ({ name, relativePath: name }));
+  expect(dailyCashTool.suggestFiles!(files, { workDate: "2026-10-14" })).toEqual({ candidates: { cashStatus: [0], weeklyPlans: [2], previousReport: [3] }, context: { workDate: "2026-10-14", reportDate: "2026-10-13", cashStatusNamePrefix: "261013_" } });
+  expect(dailyCashTool.suggestFiles!(files, { workDate: "2026-10-20" }).candidates.cashStatus).toEqual([0, 1]);
+  expect(dailyCashTool.suggestFiles!(files, {}).candidates).toEqual({ cashStatus: [0, 1], weeklyPlans: [2], previousReport: [3] });
+});
+
+it("drives daily cash by chat through partial answers, an explanation and a refused approval to the same verified report", async () => {
+  const books = fixtureBooks(); const status = books.status.worksheets[0];
+  status.getCell("O2").value = 108000; status.getCell("O4").value = 108000;
+  const sources = new WorkSources(db);
+  const chosen: BusinessInput = { values: { workDate: "2026-10-14" }, files: {} };
+  for (const [key, book, name] of [["previousReport", books.report, "report.xlsx"], ["weeklyPlans", books.weekly, "weekly.xlsx"], ["cashStatus", books.status, "KC.xlsx"]] as const) {
+    const path = join(folder, name); await writeFile(path, key === "previousReport" ? await annualReportFixture() : Buffer.from(await book.xlsx.writeBuffer()));
+    const source = (await sources.register([path], "file")).find((item) => item.name === name)!;
+    chosen.files[key] = await sources.files(source.id);
+  }
+  const plans = (amount: string) => [{ direction: "out", description: "당일 추가 지급", party: "추가 거래처", amount }, { direction: "in", description: "당일 추가 입금", party: "입금 거래처", amount: "1000" }];
+  const model = scripted(
+    { kind: "set_inputs", patch: { actualEdits: {}, planEdits: { add: plans("5000") } } },
+    { kind: "reply", message: "전일 잔액에 입출금을 반영한 값과 계좌잔고가 달라서 확인이 필요합니다." },
+    { kind: "set_inputs", patch: { cashChanges: { "140013557434:KRW": { incoming: "10,000", outgoing: 2000 } }, actualEdits: { changes: [{ index: 2, amount: "2000" }] } } },
+    { kind: "set_inputs", patch: { review: true } },
+    { kind: "set_inputs", patch: { planEdits: { clearAdded: true, add: plans("6000") } } },
+  );
+  flow = chatFlow([dailyCashTool], model.converse, 30000);
+  const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text: "일일자금일보 작성" }); await done;
+  const action = () => getRunAction(db, runId) as BusinessAction;
+  const say = (text: string) => flow.workflows()[0].resume!(runId, text).done;
+  await flow.submit(runId, action().id, chosen);
+  await say("어제는 계획대로 집행했고, 오늘 계획에 지급 5000원과 입금 1000원을 추가해줘");
+  expect(action().question).toContain("장부와 실제 잔고 차이");
+  expect(model.prompts[0]).toMatchObject({ step: "ledger", code: "ACTUALS_CONFIRM" });
+  const waiting = action().id;
+  await say("왜 차이가 나?");
+  expect(action().id).toBe(waiting);
+  expect(model.prompts[1]).toMatchObject({ step: "ledger", code: "CASH_RECONCILE" });
+  await say("그 계좌는 입금 10,000 출금 2,000이고 2번 거래는 2000원만 나갔어");
+  expect(action().question).toContain("최종 확인");
+  expect(loadThread(db, threadId).messages.map((message) => message.content).filter((content) => content.startsWith("다음 내용")).at(-1)).toBe("다음 내용을 반영해 다시 확인합니다.\n2026-10-13 실적:\n- 2번 소모품 지급: 1000 → 2000\n계좌별 실제 입금·출금: 신한_입출금_지주_원화 (140013557434:KRW) 입금 10000, 출금 2000");
+  expect(JSON.parse(action().input.values.planEdits).add).toHaveLength(2);
+  const firstReview = action().fields.find((field) => field.key === "review")!.confirm!;
+  const reviewing = action().id;
+  await say("좋아 승인해");
+  expect(action().id).toBe(reviewing);
+  expect(getRun(db, runId).status).toBe("waiting_user");
+  await say("추가 지급은 6000원으로 바꿔줘");
+  const review = action().fields.find((field) => field.key === "review")!.confirm!;
+  expect(review).not.toBe(firstReview);
+  await flow.submit(runId, action().id, { ...action().input, values: { ...action().input.values, review } });
+  expect(getRun(db, runId).status, action()?.question).toBe("completed");
+  const report = (await loadWorkbook(await readFile(join(folder, "report.xlsx")))).getWorksheet("261013")!;
+  expect(report.getCell("H237").result).toBe(101000);
+  expect(report.getCell("H131").value).toBe(1000);
+  expect(report.getCell("H158").value).toBe(6000);
+  const trace = readTrace(db, runId);
+  expect(trace.filter((event) => event.payload.phase === "execute").map((event) => event.payload.code ?? event.payload.outcome)).toEqual(["ACTUALS_CONFIRM", "CASH_RECONCILE", "REVIEW", "REVIEW", "completed"]);
+  expect(trace.filter((event) => event.payload.operation === "converse").map((event) => event.payload.decision)).toEqual(["set_inputs", "reply", "set_inputs", "rejected", "set_inputs"]);
+}, 30000);

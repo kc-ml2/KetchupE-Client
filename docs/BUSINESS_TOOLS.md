@@ -4,7 +4,7 @@ Current implementation, 2026-11-05. `BusinessFlow` is the shared executor; `dail
 
 ## Shared contract
 
-[BusinessTool](../electron/business/contracts.ts) declares an ID, version, routing description, input fields, optional `defaults(today)` and `uploadOnly`, and `execute`. Register it once in [registry.ts](../electron/business/registry.ts); runtime and the worker use the same registry. Do not also register a duplicate workflow.
+[BusinessTool](../electron/business/contracts.ts) declares an ID, version, routing description, input fields, optional `defaults(today)`, `uploadOnly` or `suggestFiles`, and `execute`. Register it once in [registry.ts](../electron/business/registry.ts); runtime and the worker use the same registry. Do not also register a duplicate workflow.
 
 `execute` receives:
 
@@ -19,11 +19,25 @@ Current implementation, 2026-11-05. `BusinessFlow` is the shared executor; `dail
 | `completed`   | `summary`, XLSX `file`, nonempty `checks`, optional PNG `image` and `externalData` | Validate, save, register, then expose artifacts |
 | `failed`      | `message`                                                                          | Reopen the input card with previous answers     |
 
+Every result may also carry `step` (where the fixed sequence stopped), `trace` (time per step) and, for `needs_input`, a stable `code` naming the question. A `failed` result may carry `recovery` (`fix_input`, `retry`, `environment`, `new_run`): the executor then keeps the original message and adds what the person can do; an unclassified failure is only reported, never re-run automatically. `BusinessFlow` records one local-only `execute` trace event per run with these IDs and timings (no amounts).
+
+### Chat messages to a waiting tool
+
+When a model client is configured, a chat message sent to a waiting fixed-input tool is interpreted once by [agentTurn.ts](../electron/business/agentTurn.ts) into `reply`, `set_inputs`, `retry`, `cancel` or `switch`. Step order, calculations and validation stay in the tool; the model only proposes.
+
+- `reply` adds an assistant message and keeps the same pending action, so the input card and its unsaved draft remain.
+- `set_inputs` is a typed patch merged per field kind (`movements`, account rows, cash rows, `confirm`, `select`, number, date, text) into the stored answers and submitted through the normal path. Required checks are relaxed for follow-up fields so a partial answer reaches the tool, which asks again for what is missing. Earlier follow-up answers may be revised; base fields and source files stay locked after the first run.
+- A field marked `manualOnly` (Daily Cash's final `review`) and a confirmation that is not currently being asked can never be set from chat.
+- A model failure, an invalid decision, or a reply that arrives after cancellation changes nothing: the card and answers stay.
+- `switch` currently only points the person to the existing **작업 변경** control.
+
 After an answer, execution starts again from the beginning with accumulated values and the checkpoint. Reuse cached external observations. Keep calculations deterministic; do not perform payments, postings, or other irreversible remote writes in this contract.
 
 Fields support `file`, `date`, `text`, `number`, and `movements`. `multiple: true` permits multiple files. `confirm` is a field property: the confirmation button submits its exact value. `movements` submits `{changes, add}` JSON. New field types require changes to [shared types](../src/app-types/BusinessTool.types.ts), `BusinessFlow.validateFields`, and [BusinessToolCard](../src/Features/Agent/components/BusinessToolCard.tsx).
 
 Daily Cash's account-binding text field carries `accountRows` to display the unresolved account codes, names, currencies, balances, and maturities. Users select the report area (H: main-table closing amount, P: business-unit balance) and enter a row number; the card serializes the existing account-to-cell mapping internally. Currency, deposit/maturity, allowed-cell and duplicate-cell checks still run in the business tool. A report balance with no matching KC account requires corrected source files, not a guessed mapping.
+
+A new message routed to a fixed-input tool whose result this thread already completed is first checked by the model: a question about that result is answered from its summary, checks and audit record (the run ends without a card or execution); a new-run request, any doubt, or a model failure opens the input card as usual.
 
 ## Execution and storage
 
@@ -35,6 +49,8 @@ Daily Cash's account-binding text field carries `accountRows` to display the unr
 - Each execution runs in an Electron utility process with an eight-minute limit for Daily Cash and a 120-second limit for other tools and 1 GiB V8 heap cap, not an RSS cap. Workbook inspection/output validation uses a separate process with the same heap cap and a 30-second limit. Cancellation discards results and allows native Daily Cash engines to clean up before terminating the worker. Tool errors and timeouts normally return to input for correction.
 - Every business check must pass, and the XLSX must reopen successfully. Optional PNGs are also validated. File-format validation does not establish accounting correctness.
 - Artifacts are saved without overwriting under `userData/business-output/<artifact-id>/`. Only validated, DB-registered artifacts appear in chat; opening rechecks their hashes. Audit records retain checks and applied external data, excluding credentials.
+- A tool with `updateSource` replaces the selected workbook on disk. `WorkSources.replace` first copies the current file to `<name>.xlsx.bak` beside it (one copy, overwritten by the next replacement) and refuses to replace if the copy fails; the completion message names the copy.
+- A tool that declares `telemetry: "trajectory"` (currently Daily Cash) exports each run to central telemetry: stop codes, steps, field keys, decisions, counts and timings as written, plus what was said (request, chat messages, model replies, questions and error messages) under the telemetry content mode — hashed in `ops` (the default), redacted in `redacted_eval`, as written in `internal_full`. That text can contain amounts and account names. File names, paths and patch values are not exported as fields. `BusinessFlow.mark()` is the only writer and `buildBusinessTrace` in [telemetry.ts](../electron/agent/telemetry.ts) the only reader. Other tools stay local-only. See [the plan, §8](../DAILY_CASH_AGENTIC_IMPLEMENTATION_PLAN.md).
 - Raw source workbooks are not sent to the routing model or telemetry. Requests and recent user messages do reach the routing model. Source snapshots, historical code replay, and automatic artifact cleanup are not implemented; deleting a conversation does not delete output files.
 
 ## Daily Cash
@@ -52,7 +68,7 @@ Entry point: [dailyCash.ts](../electron/business/dailyCash.ts). The tool prepare
 
 Report date = the previous business day (skip weekends and the maintained Korean holiday calendar). For work date 2026-10-15, use the 2026-10-14 KC closing balances and the latest report sheet before 2026-10-14. Reject a prior sheet more than seven days old; ask before carrying across an unexpected date gap. Never overwrite an existing report-date sheet.
 
-Daily Cash is `uploadOnly`: files come only from the picker, are never prefilled from connected folders, and are kept for the current app session only (not registered as sources; a restart requires a new task). Only the work date defaults to today. The KC date must match the report date; use the report date automatically if absent and reject an explicitly different filename date. Weekly plan dates come from cells, not filenames. After execution starts, replacing sources requires a new task.
+Daily Cash looks for its sources before the first card opens. `suggestFiles` names candidates among the connected folders by file name only: the KC workbook by the report date prefix (`YYMMDD_`), weekly plans and the report workbook by the words they are usually named with (these name rules are unverified against real folders). A field is prefilled only when exactly one file fits, or when the model can name which candidate fits from the names alone (for example the week in a weekly plan's name); otherwise the candidates are listed for the person. File contents are never read for this and never sent to the model. Prefilled files are a proposal: nothing runs until the person submits the card, and the tool still validates every file. The card shows what was found per source, can connect a folder and look again; a file picked by hand from the card is kept for the current app session only. If the very first run rejects the sources, the card reopens for correction instead of requiring a new task. Only the work date defaults to today. The KC date must match the report date; use the report date automatically if absent and reject an explicitly different filename date. Weekly plan dates come from cells, not filenames. After execution starts, replacing sources requires a new task.
 
 ### Business rules
 

@@ -356,7 +356,7 @@ const AgentPage = (): React.JSX.Element => {
       <Navigation tab={tab} onChange={setTab} />
 
       <div className="flex flex-col flex-1 min-w-0 min-h-0 bg-white dark:bg-[#0F0F0F]">
-        <div className="flex items-center gap-3 h-[60px] px-6 border-b border-[#E4E4E7] dark:border-[#27272A]">
+        <div className="flex shrink-0 items-center gap-3 h-[60px] px-6 border-b border-[#E4E4E7] dark:border-[#27272A]">
           <span className="text-lg font-semibold text-[#18181B] dark:text-[#FAFAFA]">
             {TAB_TITLES[tab]}
           </span>

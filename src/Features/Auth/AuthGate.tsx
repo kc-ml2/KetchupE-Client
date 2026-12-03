@@ -92,7 +92,7 @@ export default function AuthGate({ children }: PropsWithChildren) {
     return (
       <AgentApiContext.Provider key={state.sessionId} value={api}>
         <AccountContext.Provider value={account}>
-          <div className="h-screen">{children}</div>
+          <div className="h-full">{children}</div>
         </AccountContext.Provider>
       </AgentApiContext.Provider>
     );
@@ -117,7 +117,7 @@ export default function AuthGate({ children }: PropsWithChildren) {
   const secondaryButton =
     "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 text-sm text-[#52525B] transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF] disabled:opacity-50 dark:text-[#A1A1AA] dark:hover:bg-[#27272A] dark:hover:text-[#FAFAFA]";
   return (
-    <main className="flex min-h-screen flex-col bg-white text-[#18181B] dark:bg-[#0F0F0F] dark:text-[#FAFAFA]">
+    <main className="flex h-full flex-col overflow-y-auto overscroll-contain bg-white text-[#18181B] dark:bg-[#0F0F0F] dark:text-[#FAFAFA]">
       <header className="flex h-[72px] shrink-0 items-center gap-2.5 px-6 sm:px-8">
         <LuFolderSearch
           className="h-[22px] w-[22px] text-[#0066FF]"
