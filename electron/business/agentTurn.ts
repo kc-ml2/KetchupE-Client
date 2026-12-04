@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BusinessField } from "../../src/app-types/BusinessTool.types.ts";
+import { parseModelJson } from "../agent/modelJson.ts";
 
 /**
  * One chat message to a waiting business tool becomes one decision. The model only proposes; `applyPatch` and the tool's own
@@ -53,19 +54,7 @@ export const RESULT_SYSTEM = `이 대화에서 이미 완료한 업무가 있는
 {"kind":"reply","message":"한국어 답"}: 완료된 결과에 대한 질문일 때(금액·합계·환율·기준일·어떤 파일인지 등). 물은 값만 한두 문장으로 답하고, 출처 설명·검증 여부·권유 같은 부연을 붙이지 않는다. 숫자와 이름은 result·record에 적힌 그대로 옮기고 새로 계산하거나 합산하지 않는다. 결과를 묻는 질문이면 답이 근거에 없어도 retry가 아니라 reply로, 기록에 없으니 완성 파일에서 확인하라고 답한다.
 {"kind":"retry"}: 업무를 새로 실행·작성해 달라는 요청이거나(다른 날짜, 다시 만들기 등) 어느 쪽인지 불분명할 때.`;
 
-export function parseDecision(raw: string): TurnDecision {
-  const start = raw.indexOf("{");
-  // Seen from the live model: one closing brace too many, one too few, or a trailing sentence. Try the text as given,
-  // then with up to three braces added, each time taking the longest prefix that is one JSON object.
-  for (const text of start < 0 ? [] : ["", "}", "}}", "}}}"].map((extra) => raw.slice(start).trimEnd() + extra)) {
-    for (let end = text.lastIndexOf("}"); end > 0; end = text.lastIndexOf("}", end - 1)) {
-      let value: unknown;
-      try { value = JSON.parse(text.slice(0, end + 1)); } catch { continue; }
-      return turnDecision.parse(value);
-    }
-  }
-  throw new Error("model returned no decision");
-}
+export const parseDecision = (raw: string): TurnDecision => parseModelJson(raw, turnDecision);
 
 /** A patch the person must hear about in plain words; anything else thrown here is a bug. */
 export class PatchError extends Error {}

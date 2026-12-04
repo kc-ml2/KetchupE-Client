@@ -25,6 +25,7 @@ import type { WorkflowStartInput } from "./workflows.ts";
 import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
 import { CanvasFlow } from "./canvas/flow.ts";
+import { decideChoice } from "./decision.ts";
 import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
 import { tomatoTools } from "./tools.ts";
@@ -192,6 +193,15 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     profile: { ...policyProfile, modelAlias: configuredModel(modelConfig, "generation", "document") },
     activeCollections,
     emit,
+    // Earlier documents stored in MARU are offered as references; the thread is granted access to what it reads.
+    external: {
+      find: ({ workspaceId, queries }, signal) => maru.findFiles(queries, excludedMaruStorages(db, workspaceId), AbortSignal.any([signal, accessSignal()])),
+      load: async (threadId, document, signal) => {
+        maruAccess.record(threadId, [document]);
+        return maru.readDocument(document, signal);
+      },
+    },
+    decide: (state, question, signal) => decideChoice(decision, state, "reference", question, signal),
   });
 
   const workSourcesFlow = new WorkSourcesFlow(db, emit);
@@ -231,6 +241,8 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       ...DOC_ROUTE,
       kind: "canvas",
       start: (input) => canvas.start({ workspaceId: input.workspaceId, threadId: input.threadId, instruction: input.text, runId: input.runId, canvasType: input.canvas?.canvasType, anchorOnly: input.canvas?.anchorOnly }),
+      // Chat while a draft waits (reference choice or review) goes through the same Harness.resume path as every other workflow.
+      resume: (runId, text) => canvas.resume(runId, text),
       cancel: async (runId) => { canvas.cancel(runId); await canvas.drain(runId); },
     },
     ...([WORK_SOURCES_ROUTE] as const).map((route) => ({

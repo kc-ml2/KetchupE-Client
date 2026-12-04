@@ -2,17 +2,22 @@
 // Ported from the MARU doc graph's resume contract; the op names are a stable contract.
 import type { ContractCanvas } from "./Canvas.types";
 
-// 참고(anchor) 문서 후보: 활성 collection에서 찾은 표준 양식
+// 참고(anchor) 문서 후보: 활성 collection의 표준 양식(local) 또는 MARU에 저장된 기존 계약서(maru)
 export interface AnchorCandidate {
   document_id: string;
   name: string;
   score: number;
+  source?: "local" | "maru";
+  /** MARU 저장소 이름 등 사람이 알아볼 위치 */
+  location?: string;
 }
 
-// 참고 문서 선택 대기: 어떤 표준 양식을 기준으로 삼을지 사용자에게 묻는 상태
+// 참고 문서 선택 대기: 어떤 기존 계약서·표준 양식을 기준으로 삼을지 사용자에게 묻는 상태
 export interface AnchorChoiceInterruptContent {
   type: "awaiting_anchor_choice";
   candidates: AnchorCandidate[];
+  /** 결정 모델이 고른 후보(document_id). 카드에 미리 선택해 둔다. */
+  recommended?: string[];
 }
 
 // 편집 대기: 초안이 준비되었고 다음 편집 명령을 기다리는 상태

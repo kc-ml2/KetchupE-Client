@@ -20,7 +20,7 @@ export type CanvasView = {
 
 const initial: CanvasView = { runId: null, canvas: null, interrupt: null, isBusy: false, phase: null, error: null, actionContexts: [], selectedAnchorIds: [], changedBlockIds: [], submittedTermsKey: null, hidden: false };
 
-const PHASE_LABEL: Record<string, string> = { routing: "실행할 작업 선택 중", classifying: "문서 종류 판단 중", grounding: "참고 문서 검색 중", drafting: "초안 작성 중" };
+const PHASE_LABEL: Record<string, string> = { routing: "실행할 작업 선택 중", classifying: "문서 종류 판단 중", finding_references: "MARU에서 기존 문서 찾는 중", choosing_references: "참고할 문서 고르는 중", grounding: "참고 문서 검색 중", drafting: "초안 작성 중", interpreting: "메시지 확인 중" };
 export const canvasPhaseLabel = (phase: string | null): string => (phase ? (PHASE_LABEL[phase] ?? phase) : "");
 
 const blockLabel = (section: ContractSection, block: ContractBlock): string => {
@@ -59,7 +59,8 @@ export const reduceCanvasEvent = (current: CanvasView, event: AgentStreamEvent):
     }
     case "ask_user": {
       const interrupt = payload.interrupt as CanvasInterrupt;
-      return { ...current, isBusy: false, phase: null, interrupt, error: interrupt.type === "awaiting_edit" ? (interrupt.error ?? null) : null, selectedAnchorIds: [] };
+      // The decision model's picks start selected; the person can change them on the card or in chat.
+      return { ...current, isBusy: false, phase: null, interrupt, error: interrupt.type === "awaiting_edit" ? (interrupt.error ?? null) : null, selectedAnchorIds: interrupt.type === "awaiting_anchor_choice" ? (interrupt.recommended ?? []) : [] };
     }
     case "completed":
       return { ...current, isBusy: false, phase: null, interrupt: null, actionContexts: [] };
@@ -161,6 +162,33 @@ export const useCanvasRun = (api: KetchupEAgentAPI | null, threadId: string | nu
 
   const sendFeedback = useCallback((text: string) => sendOp(feedbackToOp(view.actionContexts, text), text), [sendOp, view.actionContexts]);
 
+  /**
+   * Chat while the draft waits. With blocks selected the text edits exactly those blocks; otherwise it goes to the run as a
+   * natural-language turn (question, reference choice, edit, regenerate, finalize...) that the main process interprets.
+   */
+  const sendMessage = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (view.actionContexts.length && view.interrupt?.type === "awaiting_edit") return sendFeedback(text);
+      if (!api || !view.runId) return false;
+      if (view.isBusy || !view.interrupt) {
+        setView((current) => ({ ...current, error: current.isBusy ? "이전 요청을 아직 처리 중입니다." : "메시지를 받을 수 있는 상태가 아닙니다." }));
+        return false;
+      }
+      const interrupt = view.interrupt;
+      setView((current) => ({ ...current, isBusy: true, interrupt: null, error: null, phase: "interpreting" }));
+      try {
+        await api.resumeRun(view.runId, text);
+        // The user's message is stored before the turn starts: show it now, the answer follows when the run waits again.
+        settled.current();
+        return true;
+      } catch (cause) {
+        setView((current) => ({ ...current, isBusy: false, phase: null, interrupt, error: cause instanceof Error ? cause.message : String(cause) }));
+        return false;
+      }
+    },
+    [api, view.runId, view.interrupt, view.isBusy, view.actionContexts.length, sendFeedback],
+  );
+
   const toggleAnchor = useCallback((documentId: string) => {
     setView((current) => ({ ...current, selectedAnchorIds: current.selectedAnchorIds.includes(documentId) ? current.selectedAnchorIds.filter((id) => id !== documentId) : [...current.selectedAnchorIds, documentId] }));
   }, []);
@@ -221,5 +249,5 @@ export const useCanvasRun = (api: KetchupEAgentAPI | null, threadId: string | nu
     view.canvas && view.interrupt?.type === "awaiting_edit" && view.canvas.status !== "finalized" && view.canvas.missing_terms.length > 0 && `${view.canvas.canvas_id}:${view.canvas.version_id}` !== view.submittedTermsKey,
   );
 
-  return { view, attach, sendFeedback, toggleAnchor, submitAnchorChoice, startEditBlock, startAddBlockAfter, removeContext, deleteBlock, updateBlockContent, submitMissingTerms, changeVersion, finalize, close, reopen, showMissingTermsForm };
+  return { view, attach, sendFeedback, sendMessage, toggleAnchor, submitAnchorChoice, startEditBlock, startAddBlockAfter, removeContext, deleteBlock, updateBlockContent, submitMissingTerms, changeVersion, finalize, close, reopen, showMissingTermsForm };
 };

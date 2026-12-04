@@ -234,13 +234,11 @@ const AgentPage = (): React.JSX.Element => {
     event.preventDefault();
     const text = input.trim();
     if ((!text && !(conversational && attachments.length)) || busy) return;
-    if (canvasActive && canvas.interrupt?.type === "awaiting_edit") {
+    if (canvasActive && canvas.interrupt) {
       setInput("");
-      await canvasRun.sendFeedback(text);
+      await canvasRun.sendMessage(text);
       return;
     }
-    if (canvasActive && canvas.interrupt?.type === "awaiting_anchor_choice")
-      return;
     if (view.waitingQuestion !== null) {
       setInput("");
       if (conversational) await reply(text);
@@ -299,7 +297,7 @@ const AgentPage = (): React.JSX.Element => {
     if (awaitingContractRequest)
       return "계약서 종류와 주요 조건을 입력해 주세요";
     if (canvas.interrupt?.type === "awaiting_anchor_choice")
-      return "위에서 참고할 표준 양식을 선택해 주세요";
+      return "위에서 고르거나 채팅으로 말씀해 주세요 (예: 추천대로 진행해, 2번도 참고해)";
     if (canvas.actionContexts.length > 1)
       return `선택한 ${canvas.actionContexts.length}개 블록에 적용할 내용을 입력하세요`;
     if (canvas.actionContexts[0]?.op === "edit")
@@ -307,7 +305,7 @@ const AgentPage = (): React.JSX.Element => {
     if (canvas.actionContexts[0]?.op === "add")
       return "선택한 블록 아래에 추가할 내용을 입력하세요";
     if (canvas.interrupt?.type === "awaiting_edit")
-      return "문서 전체에 대한 수정 의견을 입력하세요 (재작성)";
+      return "고칠 내용이나 궁금한 점을 입력하세요 (예: 제3조 대금을 분할 지급으로 바꿔줘)";
     if (conversational && view.action?.type === "business_tool" && !view.action.input.files.source?.length)
       return "원하는 작업을 적고 📎로 엑셀 파일을 첨부하세요";
     if (conversational)
@@ -491,6 +489,7 @@ const AgentPage = (): React.JSX.Element => {
                   <div ref={promptRef} tabIndex={-1} aria-label="참고 문서 선택">
                     <AnchorChoicePrompt
                       candidates={canvas.interrupt.candidates}
+                      recommendedIds={canvas.interrupt.recommended}
                       selectedIds={canvas.selectedAnchorIds}
                       disabled={canvas.isBusy}
                       onToggle={canvasRun.toggleAnchor}
@@ -649,7 +648,6 @@ const AgentPage = (): React.JSX.Element => {
                       }
                     }}
                     placeholder={placeholder}
-                    disabled={canvas.interrupt?.type === "awaiting_anchor_choice"}
                     rows={2}
                     className="flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none text-[#18181B] dark:text-[#FAFAFA]"
                   />

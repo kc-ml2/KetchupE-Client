@@ -11,6 +11,8 @@ import { createFixtureClient } from "../modelClient.ts";
 import { DEFAULT_POLICY_PROFILE } from "../policy.ts";
 import { createThread, ensureWorkspace, getRun, loadThread } from "../store.ts";
 import { readTrace } from "../trace.ts";
+import type { ExternalDocumentRef } from "../contracts.ts";
+import type { ChoiceQuestion } from "../decision.ts";
 import { CanvasFlow, anchorRelevance } from "./flow.ts";
 import { findCanvasByRun, headVersion } from "./store.ts";
 
@@ -29,10 +31,11 @@ const db = openAgentDb(":memory:");
 const workspace = ensureWorkspace(db);
 const events: AgentStreamEvent[] = [];
 
-function flow(completions: string[]) {
+function flow(completions: string[] | ((prompt: string) => string), extra: Partial<ConstructorParameters<typeof CanvasFlow>[0]> = {}) {
   return new CanvasFlow({
+    ...extra,
     db,
-    model: createFixtureClient({ decide: [], complete: completions }),
+    model: extra.model ?? createFixtureClient({ decide: [], complete: completions }),
     retrieval: {
       search: (query, collections, limit) => tomato.search(query, { collections, mode: "keyword", limit }),
       getChunks: (ids) => tomato.getChunks(ids),
@@ -104,7 +107,9 @@ describe("canvas flow", () => {
     const v1 = headVersion(db, canvas)!;
     expect(v1.payload.missing_terms.map((term) => term.label)).toEqual(["을 회사명", "계약 금액"]);
     expect(v1.payload.metadata.parties).toEqual([{ label: "갑", role: "client", name: "A사", address: "", representative: "" }, { label: "을", role: "vendor", name: "", address: "", representative: "" }]);
-    expect(loadThread(db, thread.id).messages.map((message) => message.role)).toEqual(["user", "user", "assistant"]);
+    // The reference question is said in chat, then the card answer and the ready message naming what was referenced.
+    expect(loadThread(db, thread.id).messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain(`참고한 기존 계약서: ${choice.candidates[0].name}`);
 
     // set_terms: no LLM
     await instance.applyEdit(started.runId, { op: "set_terms", terms: [{ label: "계약 금액", value: "천만원" }] }, "미정 항목 입력").done;
@@ -180,5 +185,120 @@ describe("canvas flow", () => {
     const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "아무 문서" });
     await started.done;
     expect(getRun(db, started.runId)).toMatchObject({ status: "failed", errorCode: "MODEL_PROTOCOL" });
+  });
+
+  it("recommends MARU contracts with the decision model, then drafts, answers and edits through chat", async () => {
+    const thread = createThread(db, workspace.id);
+    const maruDir = join(temporary, "maru");
+    await mkdir(maruDir, { recursive: true });
+    await writeFile(join(maruDir, "A사_용역계약서_2025.md"), "# A사 용역계약서\n\n## 제5조 지체상금\n\n지체 1일당 계약금액의 1천분의 1을 지체상금으로 한다.\n");
+    const stored: ExternalDocumentRef[] = [
+      { refId: "r1", provider: "maru", storageId: "s1", storageName: "법무팀", path: "계약/A사_용역계약서_2025.md" },
+      { refId: "r2", provider: "maru", storageId: "s1", storageName: "법무팀", path: "계약/임대차계약서.hwp" },
+      { refId: "r3", provider: "maru", storageId: "s1", storageName: "법무팀", path: "회의록/계약 검토.zip" },
+    ];
+    const loaded: string[] = [];
+    const questions: ChoiceQuestion[] = [];
+    const prompts: Array<{ system?: string; prompt: string }> = [];
+    const turns = [
+      JSON.stringify({ kind: "reply", message: "1번은 A사와 맺은 용역계약서입니다." }),
+      "set after start",
+      JSON.stringify({ kind: "reply", message: "참고한 A사 용역계약서 제5조는 지체 1일당 1천분의 1입니다." }),
+      JSON.stringify({ kind: "edit", ops: [{ op: "set_terms", terms: [{ label: "계약 금액", value: "3천만원" }] }] }) + " 이상입니다",
+      "모르겠어요",
+      JSON.stringify({ kind: "choose", numbers: [2] }),
+      JSON.stringify({ kind: "finalize" }),
+    ];
+    const model = createFixtureClient({ decide: [] });
+    model.complete = async (input) => {
+      prompts.push(input);
+      if (input.system) return turns.shift() ?? "{}";
+      return input.prompt.includes("분류하라") ? "contract" : draftJson("A사 용역 계약서");
+    };
+    const instance = flow([], {
+      model,
+      external: {
+        find: async () => stored,
+        load: async (_threadId, document) => {
+          loaded.push(document.refId);
+          return tomato.ingestFile(join(maruDir, "A사_용역계약서_2025.md"), "maru_r1", `법무팀/${document.path}`);
+        },
+      },
+      decide: async (_state, question) => {
+        questions.push(question);
+        const ids = Object.keys(question.criteria);
+        const pick = ids.find((id) => question.criteria[id].includes("A사"))!;
+        return { choice: pick, confidence: 0.8, probabilities: Object.fromEntries(ids.map((id) => [id, id === pick ? 0.8 : 0.05])) };
+      },
+    });
+    const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "A사와 용역 계약서 작성해줘" });
+    await started.done;
+    const choice = lastInterrupt();
+    if (choice.type !== "awaiting_anchor_choice") throw new Error("expected a reference choice");
+    // Unreadable or other-kind files are dropped; MARU candidates are labelled and the decision model's pick is recommended.
+    const stored1 = choice.candidates.find((candidate) => candidate.name === "법무팀/계약/A사_용역계약서_2025.md")!;
+    expect(stored1).toMatchObject({ source: "maru", location: "법무팀" });
+    expect(choice.candidates.some((candidate) => candidate.name.endsWith(".zip"))).toBe(false);
+    expect(choice.recommended).toEqual([stored1.document_id]);
+    turns[1] = JSON.stringify({ kind: "choose", numbers: [choice.candidates.indexOf(stored1) + 1] });
+    expect(Object.keys(questions[0].criteria)).toContain("none");
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("참고하려고 합니다");
+
+    // A question about a candidate is answered and the choice keeps waiting.
+    await instance.resume(started.runId, "1번은 무슨 계약서야?").done;
+    expect(getRun(db, started.runId).status).toBe("waiting_user");
+    expect(lastInterrupt().type).toBe("awaiting_anchor_choice");
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toBe("1번은 A사와 맺은 용역계약서입니다.");
+    expect(JSON.parse(prompts.at(-1)!.prompt)).toMatchObject({ stage: "choose_reference", userText: "1번은 무슨 계약서야?" });
+
+    // Choosing in chat drafts with the stored contract and says which one was referenced.
+    await instance.resume(started.runId, "추천대로 진행해").done;
+    expect(loaded).toEqual(["r1"]);
+    expect(lastInterrupt().type).toBe("awaiting_edit");
+    const canvas = findCanvasByRun(db, started.runId)!;
+    expect(canvas.references.some((ref) => ref.kind === "anchor" && ref.document_name.includes("A사_용역계약서"))).toBe(true);
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("참고한 기존 계약서: A사_용역계약서_2025.md (MARU · 법무팀)");
+
+    // A question mid-draft is answered from the draft and its references, without a new version.
+    const head = canvas.headVersionId;
+    await instance.resume(started.runId, "참고한 계약서에서 지체상금은 어떻게 돼 있어?").done;
+    expect(findCanvasByRun(db, started.runId)!.headVersionId).toBe(head);
+    const asked = JSON.parse(prompts.at(-1)!.prompt);
+    expect(asked.stage).toBe("edit");
+    expect(asked.draft.blocks).toContain("[blk_002_001]");
+    expect(asked.references.some((ref: { excerpt: string }) => ref.excerpt.includes("지체상금"))).toBe(true);
+
+    // A natural-language edit (with a trailing sentence the parser tolerates) becomes ops and a new version.
+    await instance.resume(started.runId, "계약 금액은 3천만원이야").done;
+    const edited = headVersion(db, findCanvasByRun(db, started.runId)!)!;
+    expect(edited.payload.sections[1].blocks[0].text).toBe("대금은 3천만원으로 한다.");
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toBe("말씀하신 내용을 초안에 반영했습니다.");
+
+    // An unreadable decision keeps the draft; a choice made in the wrong stage is explained.
+    await instance.resume(started.runId, "음").done;
+    expect(getRun(db, started.runId).status).toBe("waiting_user");
+    expect(findCanvasByRun(db, started.runId)!.headVersionId).toBe(edited.id);
+    await instance.resume(started.runId, "2번 참고해").done;
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("초안은 이미 작성되었습니다");
+
+    await instance.resume(started.runId, "이대로 확정해줘").done;
+    expect(getRun(db, started.runId).status).toBe("completed");
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("참고: A사_용역계약서_2025.md");
+    expect(readTrace(db, started.runId).filter((event) => event.payload.purpose === "canvas_turn").map((event) => event.payload.decision)).toEqual(["reply", "choose", "reply", "edit", "error", "choose_wrong_stage", "finalize"]);
+  });
+
+  it("falls back to name similarity when the decision model fails, and cancels from chat", async () => {
+    const thread = createThread(db, workspace.id);
+    const instance = flow(["contract"], {
+      external: { find: async () => [{ refId: "x1", provider: "maru", storageId: "s", path: "용역계약서.pdf" }], load: async () => { throw new Error("unused"); } },
+      decide: async () => { throw new Error("offline"); },
+    });
+    const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "용역계약서 작성" });
+    await started.done;
+    const choice = lastInterrupt();
+    if (choice.type !== "awaiting_anchor_choice") throw new Error("expected a reference choice");
+    expect(choice.recommended?.length).toBe(1);
+    await instance.resume(started.runId, "취소").done;
+    expect(getRun(db, started.runId).status).toBe("cancelled");
   });
 });

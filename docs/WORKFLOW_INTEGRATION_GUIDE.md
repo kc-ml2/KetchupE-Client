@@ -33,6 +33,14 @@ The exact types are [AgentWorkflow](../electron/agent/workflows.ts), [WorkflowRo
 
 Use one AbortController per run, increasing event sequence numbers, duplicate-resume protection, and guards against late results after termination. Handle asynchronous errors inside the executor, but let `WorkflowHandoff` reach the Harness. Never use handoff to retry an effect, bypass denied access, or recover from transport failure. The Harness rejects cycles and more than two switches. Before irreversible source-file writes, record `workflow.effect_started`; user corrections are refused after that boundary. Never persist tokens or signed URLs in messages, checkpoints, or trace. Refer to [WorkSourcesFlow](../electron/agent/workSourcesFlow.ts) for input persistence and [Harness](../electron/agent/harness.ts) for asynchronous execution.
 
+### Chat while a workflow waits
+
+A workflow that pauses for the person (`run.waiting_user`) should also accept chat through `resume(runId, text)`, so every waiting state goes through `Harness.resume`. The pattern, shared by daily_cash (`electron/business/agentTurn.ts`) and document drafting (`electron/agent/canvas/turn.ts`):
+
+- One message is one model turn that returns one JSON decision, read with `parseModelJson` (`electron/agent/modelJson.ts`) and a zod schema. The model only proposes; the workflow validates and applies, and a failed or unclear turn keeps the waiting state and the person's input.
+- Always offer `reply` (answer from the waiting state's own evidence, never invent), the workflow's own changes, `cancel`, and `switch` (points at **작업 변경**; the turn never switches by itself).
+- A choice between named options (which workflow, which reference documents) goes to the decision model through `decideChoice` (`electron/agent/decision.ts`), never a free-form completion. Use `picksFrom` for several picks with a `none` criterion.
+
 ## Connect an MCP provider
 
 The provider owns domain logic, schemas, and server-side authorization. KetchupE owns conversation state, user questions, routing, and result presentation.
