@@ -46,30 +46,29 @@ const MissingTermsForm = ({
 
   if (normalizedTerms.length === 0) return null;
 
+  const filled = normalizedTerms.filter((term) => values[term.term_key]?.trim()).length;
+
   return (
-    <div className="flex flex-col mb-3 items-start">
+    <div className="flex flex-col mt-4 mb-3 items-start">
       <div className="flex items-start flex-row w-full max-w-2xl">
         <img src={KetchupE} alt="Assistant" className="w-7 h-7 object-cover" />
         <form
           onSubmit={handleSubmit}
-          className="ml-0 px-4 py-3 rounded-2xl border border-[#FDE68A] dark:border-[#713F12] bg-[#FFFBEB] dark:bg-[#271C0B] text-[#78350F] dark:text-[#FCD34D] rounded-br-md mr-12 max-w-[85%] w-full"
+          className="ml-0 mr-12 w-full max-w-[85%] overflow-hidden rounded-2xl rounded-br-md border border-[#E4E4E7] bg-white shadow-sm dark:border-[#27272A] dark:bg-[#18181B]"
         >
-          <div className="mb-3">
-            <h3 className="text-sm font-semibold">작성이 필요한 항목</h3>
-            <p className="mt-1 text-xs leading-relaxed">
-              값을 입력하면 현재 계약서 초안에 반영해 요청합니다.
-            </p>
+          <div className="flex items-baseline justify-between gap-3 px-4 pt-3 pb-2">
+            <h3 className="text-sm font-semibold text-[#18181B] dark:text-[#FAFAFA]">작성이 필요한 항목</h3>
+            <span className="shrink-0 text-xs text-[#A1A1AA]">{filled}/{normalizedTerms.length}</span>
           </div>
 
-          <div className="flex flex-col gap-2">
+          {/* 항목 이름과 설명은 한 줄에, 입력칸은 그 오른쪽(좁으면 아래)에 둬서 카드가 길어지지 않게 한다. */}
+          <div className="divide-y divide-[#F4F4F5] border-y border-[#F4F4F5] dark:divide-[#27272A] dark:border-[#27272A]">
             {normalizedTerms.map((term) => (
-              <label key={term.term_key} className="flex flex-col gap-1">
-                <span className="text-xs font-medium">{term.label}</span>
-                {term.description && (
-                  <span className="text-[11px] leading-relaxed opacity-80">
-                    {term.description}
-                  </span>
-                )}
+              <label key={term.term_key} className="grid items-center gap-x-3 gap-y-1.5 px-4 py-2 sm:grid-cols-[minmax(0,1fr)_13rem]">
+                <span className="min-w-0 truncate text-sm" title={term.description ? `${term.label} · ${term.description}` : term.label}>
+                  <span className="font-medium text-[#18181B] dark:text-[#FAFAFA]">{term.label}</span>
+                  {term.description && <span className="ml-1.5 text-xs text-[#71717A] dark:text-[#A1A1AA]">{term.description}</span>}
+                </span>
                 <input
                   value={values[term.term_key] ?? ""}
                   onChange={(event) =>
@@ -78,18 +77,20 @@ const MissingTermsForm = ({
                       [term.term_key]: event.target.value,
                     }))
                   }
+                  placeholder="값 입력"
                   disabled={disabled}
-                  className="h-9 rounded-lg border border-[#FCD34D] bg-white px-3 text-sm text-[#18181B] outline-none transition-colors focus:border-[#0066FF] disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#92400E] dark:bg-[#171717] dark:text-[#FAFAFA]"
+                  className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 text-sm text-[#18181B] outline-none transition-colors placeholder:text-[#A1A1AA] focus:border-[#A1A1AA] focus:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#3F3F46] dark:bg-[#0F0F0F] dark:text-[#FAFAFA] dark:focus:border-[#71717A]"
                 />
               </label>
             ))}
           </div>
 
-          <div className="mt-3 flex justify-end">
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">입력한 값만 초안에 반영합니다. 채팅으로 알려 주셔도 됩니다.</p>
             <button
               type="submit"
               disabled={disabled || !hasValue}
-              className="rounded-lg bg-[#0066FF] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0052CC] disabled:cursor-not-allowed disabled:opacity-60"
+              className="shrink-0 rounded-full bg-[#18181B] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3F3F46] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#FAFAFA] dark:text-[#18181B] dark:hover:bg-[#E4E4E7]"
             >
               적용
             </button>
