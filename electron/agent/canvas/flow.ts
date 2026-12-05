@@ -1,6 +1,6 @@
 // Document-authoring flow ported from the MARU LangGraph doc graph, without LangGraph:
 //   classify → find references (local templates + MARU-stored documents) → decision model recommends
-//   → awaiting_anchor_choice (card or chat) → ground → draft → [awaiting_edit ⇄ apply op / chat turn] → finalize
+//   → awaiting_anchor_choice whenever any reference was found (card or chat) → ground → draft → [awaiting_edit ⇄ apply op / chat turn] → finalize
 // One canvas session is one Run (kind = "canvas"); pauses are run.waiting_user events, like ASK in the harness.
 // While it waits, a chat message is read by one model turn (./turn.ts), the same pattern as a waiting daily_cash card:
 // the model proposes a reply, a reference choice or edit ops; this flow validates and applies them.
@@ -84,6 +84,8 @@ export type CanvasFlowOptions = {
   external?: CanvasExternalReferences;
   /** The decision model that recommends which references to use. Absent or failing: file-name similarity recommends. */
   decide?: DecideChoice;
+  /** Indexes a file the person uploads as a reference for this draft (outside their collections). Absent: no upload. */
+  uploads?: { ingest(path: string, signal: AbortSignal): Promise<{ sourceId: string; relativePath: string }> };
 };
 
 export type CanvasHandle = RunHandle;
@@ -93,8 +95,9 @@ const MAX_ANCHOR_CANDIDATES = 5;
 const MAX_REFERENCE_CANDIDATES = 8;
 const MAX_RECOMMENDED = 3;
 const NONE = "none";
+/** Text documents a reference can be read from; images and spreadsheets are not contracts to follow. */
+export const READABLE_REFERENCE = new Set([...SUPPORTED_EXTENSIONS].filter((extension) => ![".png", ".jpg", ".jpeg", ".webp", ".xlsx", ".xls"].includes(extension)));
 const MIN_ANCHOR_SCORE = 0.34;
-const MIN_ANCHOR_MARGIN = 0.15;
 const ANCHOR_CONTEXT_MAX_CHUNKS = 40;
 const CANVAS_READY_MESSAGE = "문서 초안을 준비했습니다. 오른쪽 캔버스에서 확인하고 수정하세요.";
 const CHAT_HINT = "고칠 내용이나 궁금한 점은 채팅으로 말씀해 주세요.";
@@ -117,7 +120,7 @@ const publicCandidate = (candidate: ReferenceCandidate): AnchorCandidate => {
   return visible;
 };
 const describeCandidate = (candidate: AnchorCandidate): string =>
-  candidate.source === "maru" ? `${baseName(candidate.name)} (MARU${candidate.location ? ` · ${candidate.location}` : ""})` : `${baseName(candidate.name)} (등록 문서)`;
+  candidate.source === "maru" ? `${baseName(candidate.name)} (MARU${candidate.location ? ` · ${candidate.location}` : ""})` : candidate.source === "upload" ? `${baseName(candidate.name)} (올린 파일)` : `${baseName(candidate.name)} (등록 문서)`;
 
 const bigrams = (value: string): Set<string> => {
   const text = value.normalize("NFC").replace(/\s+/g, "");
@@ -129,7 +132,8 @@ const bigrams = (value: string): Set<string> => {
 /** Fraction of the candidate name's bigrams covered by the request (0..1). */
 export function anchorRelevance(instruction: string, name: string): number {
   const request = bigrams(instruction);
-  const candidate = bigrams(name);
+  // The extension says nothing about the content; counting it only dilutes the score.
+  const candidate = bigrams(name.replace(/\.[a-z0-9]{1,5}$/i, ""));
   if (!candidate.size) return 0;
   let shared = 0;
   for (const gram of candidate) if (request.has(gram)) shared += 1;
@@ -210,19 +214,14 @@ export class CanvasFlow {
         .map((source) => ({ source, score: anchorRelevance(instruction, source.relativePath.split("/").at(-1) ?? source.relativePath) }))
         .sort((left, right) => right.score - left.score);
       trace.record("tool.completed", "retrieval", { tool: "bind_reference", candidates: ranked.map(({ source, score }) => ({ id: source.sourceId, score })) });
-      const clearWinner = ranked.length === 1 || (ranked.length > 1 && ranked[0].score >= MIN_ANCHOR_SCORE && ranked[0].score - ranked[1].score >= MIN_ANCHOR_MARGIN);
       const pending: PendingDraft = { workspaceId: input.workspaceId, instruction, preset, anchorOnly: Boolean(input.anchorOnly), candidates: [] };
       const local: ReferenceCandidate[] = ranked.slice(0, MAX_ANCHOR_CANDIDATES).map(({ source, score }) => ({ document_id: source.sourceId, name: source.relativePath, score: Math.round(score * 1000) / 1000, source: "local" }));
       const stored = await this.findStored(runId, trace, input.workspaceId, preset, instruction, signal);
-      if (!stored.length && (!ranked.length || clearWinner)) {
-        const loaded = await this.loadAnchors(thread.id, local.slice(0, 1), trace, signal);
-        await this.draft(runId, trace, thread.id, pending, loaded, signal);
-        return;
-      }
+      // Any reference found is shown first, even a single obvious template, and finding none is asked too:
+      // the person confirms what the draft follows, uploads one, names one to look for, or says to write without.
       pending.candidates = [...local, ...stored].slice(0, MAX_REFERENCE_CANDIDATES);
       pending.recommended = await this.recommend(runId, trace, instruction, preset, pending.candidates, signal);
-      appendMessage(db, { threadId: thread.id, runId, role: "assistant", content: this.referenceQuestion(preset, pending) });
-      this.pause(runId, trace, { type: "awaiting_anchor_choice", candidates: pending.candidates.map(publicCandidate), recommended: pending.recommended }, pending);
+      this.askReference(runId, trace, thread.id, pending, this.referenceQuestion(preset, pending));
     });
     return { runId, done };
   }
@@ -242,6 +241,50 @@ export class CanvasFlow {
     const names = pending.candidates.filter((candidate) => chosen.includes(candidate.document_id)).map((candidate) => candidate.name);
     appendMessage(db, { threadId: run.threadId, runId, role: "user", content: choice.skip ? "문서 참고 없이 진행할게요." : `참고 문서 선택: ${names.join(", ")}` });
     const done = this.guard(runId, (signal) => this.useReferences(runId, trace, run.threadId, pending, chosen, Boolean(choice.anchor_only), "card", signal));
+    return { runId, done };
+  }
+
+  /**
+   * Files the person picked as references while the reference choice waits: each is indexed, added to the candidates and
+   * selected, and the choice waits again so the person confirms (or adds more) before the draft is written.
+   */
+  uploadReferences(runId: string, paths: string[]): CanvasHandle {
+    const { db } = this.options;
+    const run = getRun(db, runId);
+    const waiting = this.waiting(runId);
+    if (run.kind !== "canvas" || run.status !== "waiting_user" || waiting?.interrupt.type !== "awaiting_anchor_choice" || !waiting.pending) throw new AgentError("INTERNAL", "참고 문서 선택을 기다리는 문서 작업이 아닙니다.");
+    if (!this.options.uploads) throw new AgentError("INTERNAL", "이 환경에서는 참고 파일을 올릴 수 없습니다.");
+    if (this.controllers.has(runId)) throw new AgentError("INTERNAL", "이전 요청을 처리하는 중입니다.");
+    const files = paths.filter((path) => READABLE_REFERENCE.has(path.slice(path.lastIndexOf(".")).toLowerCase()));
+    if (!files.length) throw new AgentError("INTERNAL", "PDF, Word(docx), 한글(hwp/hwpx), 텍스트 파일만 참고 문서로 올릴 수 있습니다.");
+    const pending = waiting.pending;
+    const trace = new TraceWriter(db, runId);
+    setRunStatus(db, runId, "running");
+    appendMessage(db, { threadId: run.threadId, runId, role: "user", content: `참고 파일 올림: ${files.map(baseName).join(", ")}` });
+    this.emit(runId, "status", { phase: "reading_upload" });
+    const done = this.guard(runId, async (signal) => {
+      const added: ReferenceCandidate[] = [];
+      const failed: string[] = [];
+      for (const path of files) {
+        try {
+          const source = await this.options.uploads!.ingest(path, signal);
+          added.push({ document_id: source.sourceId, name: source.relativePath || baseName(path), score: 1, source: "upload" });
+        } catch (error) {
+          if (signal.aborted || (error instanceof AgentError && error.code === "CANCELLED")) throw error;
+          failed.push(baseName(path));
+        }
+      }
+      trace.record("tool.completed", "retrieval", { tool: "upload_reference", added: added.length, failed: failed.length });
+      const fresh = added.filter((candidate) => !pending.candidates.some((known) => known.document_id === candidate.document_id));
+      const candidates = [...pending.candidates, ...fresh];
+      const ids = added.map((candidate) => candidate.document_id);
+      const next: PendingDraft = { ...pending, candidates, recommended: [...new Set([...ids, ...(pending.recommended ?? [])])] };
+      const message = [
+        added.length ? `올린 문서를 참고 후보에 추가하고 선택해 두었습니다: ${added.map((candidate) => baseName(candidate.name)).join(", ")}. 이대로 진행할까요?` : "",
+        failed.length ? `읽지 못한 파일: ${failed.join(", ")}. 다른 형식(PDF·docx·hwp)으로 다시 올려 주세요.` : "",
+      ].filter(Boolean).join("\n");
+      this.askReference(runId, trace, run.threadId, next, message);
+    });
     return { runId, done };
   }
 
@@ -467,17 +510,19 @@ export class CanvasFlow {
   }
 
   /** Earlier documents of this kind stored in MARU, filtered to readable files whose name names the kind, most similar first. */
-  private async findStored(runId: string, trace: TraceWriter, workspaceId: string, preset: DocPreset, instruction: string, signal: AbortSignal): Promise<ReferenceCandidate[]> {
-    if (!this.options.external || !preset.anchorFamily.length) return [];
+  private async findStored(runId: string, trace: TraceWriter, workspaceId: string, preset: DocPreset, instruction: string, signal: AbortSignal, named?: string[]): Promise<ReferenceCandidate[]> {
+    // `named`: what the person asked to look for; their words, not the document kind, decide what matches.
+    const queries = named?.length ? named : preset.anchorFamily;
+    if (!this.options.external || !queries.length) return [];
     this.emit(runId, "status", { phase: "finding_references" });
     const startedAt = Date.now();
     try {
-      const found = await withTimeout(this.options.external.find({ workspaceId, queries: preset.anchorFamily }, signal), LIMITS.toolTimeoutMs, "TOOL_TIMEOUT", signal);
+      const found = await withTimeout(this.options.external.find({ workspaceId, queries }, signal), LIMITS.toolTimeoutMs, "TOOL_TIMEOUT", signal);
       const candidates = found
         .filter((document) => {
           const name = baseName(document.path).normalize("NFC").toLowerCase();
           const dot = name.lastIndexOf(".");
-          return dot > 0 && SUPPORTED_EXTENSIONS.has(name.slice(dot)) && preset.anchorFamily.every((word) => name.includes(word.toLowerCase()));
+          return dot > 0 && READABLE_REFERENCE.has(name.slice(dot)) && (Boolean(named?.length) || preset.anchorFamily.every((word) => name.includes(word.toLowerCase())));
         })
         .map((document): ReferenceCandidate => ({
           document_id: `maru:${document.refId}`,
@@ -517,16 +562,24 @@ export class CanvasFlow {
       }
     }
     const best = [...candidates].sort((left, right) => right.score - left.score)[0];
-    return best.score >= MIN_ANCHOR_SCORE ? [best.document_id] : [];
+    return candidates.length === 1 || best.score >= MIN_ANCHOR_SCORE ? [best.document_id] : [];
   }
 
   private referenceQuestion(preset: DocPreset, pending: PendingDraft): string {
     const label = preset.label || DEFAULT_DOC_LABEL;
+    if (!pending.candidates.length) {
+      return `참고할 기존 ${label}를 찾지 못했습니다. 초안을 바로 쓰기 전에 기준이 될 ${label}를 정하면 좋습니다.\n카드의 **파일 올리기**로 참고할 ${label}를 올려 주시거나, "A사 용역계약서 찾아봐"처럼 찾을 문서를 알려 주세요. 참고 없이 쓰려면 "참고 없이 써줘"라고 말씀해 주세요.`;
+    }
     const recommended = pending.candidates.filter((candidate) => pending.recommended?.includes(candidate.document_id));
     const stored = pending.candidates.filter((candidate) => candidate.source === "maru").length;
     const found = stored ? `MARU에 저장된 기존 ${label} ${stored}건${pending.candidates.length > stored ? `과 등록된 표준 양식 ${pending.candidates.length - stored}건` : ""}을 찾았습니다.` : `참고할 수 있는 ${label} 양식 ${pending.candidates.length}건을 찾았습니다.`;
     const pick = recommended.length ? `이번 요청에는 ${recommended.map(describeCandidate).join(", ")}을(를) 참고하려고 합니다.` : "요청에 딱 맞는 문서를 고르지 못했습니다.";
-    return `${found} ${pick}\n위 목록에서 고르거나, 채팅으로 "추천대로 진행해", "2번도 같이 참고해", "참고 없이 써줘"처럼 말씀해 주세요. 후보에 대해 물어보셔도 됩니다.`;
+    return `${found} ${pick}\n위 목록에서 고르거나, 채팅으로 "추천대로 진행해", "2번도 같이 참고해", "참고 없이 써줘"처럼 말씀해 주세요. 다른 문서를 찾아 달라고 하거나 파일을 올려도 되고, 후보에 대해 물어보셔도 됩니다.`;
+  }
+
+  private askReference(runId: string, trace: TraceWriter, threadId: string, pending: PendingDraft, message: string): void {
+    appendMessage(this.options.db, { threadId, runId, role: "assistant", content: message });
+    this.pause(runId, trace, { type: "awaiting_anchor_choice", candidates: pending.candidates.map(publicCandidate), recommended: pending.recommended ?? [], can_upload: Boolean(this.options.uploads) }, pending);
   }
 
   /** The state the run is waiting in, as its last run.waiting_user event recorded it. */
@@ -585,6 +638,21 @@ export class CanvasFlow {
         this.emit(runId, "failed", { code: "CANCELLED", message: "cancelled" });
         this.settle(runId, "cancelled");
         return "cancel";
+      case "search": {
+        if (!choosing || !waiting.pending) return wrongStage("search");
+        const pending = waiting.pending;
+        this.emit(runId, "status", { phase: "finding_references" });
+        const found = (await this.findStored(runId, trace, pending.workspaceId, pending.preset, `${pending.instruction} ${turn.query}`, signal, [turn.query]))
+          .filter((candidate) => !pending.candidates.some((known) => known.document_id === candidate.document_id));
+        if (!found.length) {
+          this.restore(runId, trace, threadId, waiting, `MARU에서 "${turn.query}"이(가) 이름에 들어간 문서를 찾지 못했습니다. 참고할 계약서 파일을 올려 주시거나, 다른 이름으로 찾아 달라고 하시거나, 참고 없이 쓰라고 말씀해 주세요.`);
+          return "search_empty";
+        }
+        const next: PendingDraft = { ...pending, candidates: [...pending.candidates, ...found].slice(-MAX_REFERENCE_CANDIDATES) };
+        next.recommended = await this.recommend(runId, trace, `${pending.instruction} ${turn.query}`, pending.preset, next.candidates, signal);
+        this.askReference(runId, trace, threadId, next, `"${turn.query}"(으)로 ${found.length}건을 더 찾았습니다. ${this.referenceQuestion(pending.preset, next)}`);
+        return "search";
+      }
       case "choose": {
         if (!choosing || !waiting.pending) return wrongStage("choose");
         const pending = waiting.pending;

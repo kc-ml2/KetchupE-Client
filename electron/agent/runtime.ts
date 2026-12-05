@@ -12,7 +12,8 @@ import { createHash } from "node:crypto";
 import type { AccountCredentials } from "../auth/storage.ts";
 import { accountId } from "../auth/storage.ts";
 import { assertPublicSources } from "../auth/sourcePaths.ts";
-import { dirname, relative, sep } from "node:path";
+import { basename, dirname, relative, sep } from "node:path";
+import { isHiddenCollection } from "../tomato/filePolicy.ts";
 import { WorkSourcesFlow, WORK_SOURCES_ROUTE } from "./workSourcesFlow.ts";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -126,7 +127,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const harnessModel = settingsBackedModelClient(() => current, resolvedModelAlias, async () => configuredModel(modelConfig, "generation", "document"));
   const activeCollections = (workspaceId: string) => {
     const inactive = inactiveCollections(db, workspaceId);
-    return collections.map((collection) => collection.name).filter((name) => !name.startsWith("maru_") && !inactive.has(name));
+    return collections.map((collection) => collection.name).filter((name) => !isHiddenCollection(name) && !inactive.has(name));
   };
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
   const maruToken = options.account.keys.maru.api_key;
@@ -202,6 +203,15 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       },
     },
     decide: (state, question, signal) => decideChoice(decision, state, "reference", question, signal),
+    // A file uploaded as a reference is indexed on its own, hidden from the person's collections.
+    uploads: {
+      ingest: async (path, signal) => {
+        signal.throwIfAborted();
+        await assertPublicSources(options.privateRoot, [path]);
+        const source = await tomato.ingestFile(path, `upload_${createHash("sha256").update(path).digest("hex").slice(0, 16)}`, basename(path));
+        return { sourceId: source.sourceId, relativePath: source.relativePath };
+      },
+    },
   });
 
   const workSourcesFlow = new WorkSourcesFlow(db, emit);
@@ -264,7 +274,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   });
 
   const refreshCollections = async () => {
-    collections = (await tomato.call("listCollections", [])).filter((collection) => !collection.name.startsWith("maru_"));
+    collections = (await tomato.call("listCollections", [])).filter((collection) => !isHiddenCollection(collection.name));
     const names = new Set(collections.map((collection) => collection.name));
     for (const name of Object.keys(corpusFingerprints)) if (!names.has(name)) delete corpusFingerprints[name];
     await Promise.all(collections.filter((collection) => !corpusFingerprints[collection.name]).map((collection) => refreshFingerprint(collection.name)));
@@ -310,7 +320,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     async collectionSummaries(workspaceId) {
       const inactive = inactiveCollections(db, workspaceId);
       const status = await tomato.call("status", []);
-      return status.filter((item) => !item.name.startsWith("maru_")).map((item) => {
+      return status.filter((item) => !isHiddenCollection(item.name)).map((item) => {
         const state = watchers.state(item.name);
         return {
           name: item.name,

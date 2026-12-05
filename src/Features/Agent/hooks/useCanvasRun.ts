@@ -20,7 +20,7 @@ export type CanvasView = {
 
 const initial: CanvasView = { runId: null, canvas: null, interrupt: null, isBusy: false, phase: null, error: null, actionContexts: [], selectedAnchorIds: [], changedBlockIds: [], submittedTermsKey: null, hidden: false };
 
-const PHASE_LABEL: Record<string, string> = { routing: "실행할 작업 선택 중", classifying: "문서 종류 판단 중", finding_references: "MARU에서 기존 문서 찾는 중", choosing_references: "참고할 문서 고르는 중", grounding: "참고 문서 검색 중", drafting: "초안 작성 중", interpreting: "메시지 확인 중" };
+const PHASE_LABEL: Record<string, string> = { routing: "실행할 작업 선택 중", classifying: "문서 종류 판단 중", finding_references: "MARU에서 기존 문서 찾는 중", choosing_references: "참고할 문서 고르는 중", grounding: "참고 문서 검색 중", drafting: "초안 작성 중", interpreting: "메시지 확인 중", reading_upload: "올린 문서 읽는 중" };
 export const canvasPhaseLabel = (phase: string | null): string => (phase ? (PHASE_LABEL[phase] ?? phase) : "");
 
 const blockLabel = (section: ContractSection, block: ContractBlock): string => {
@@ -204,6 +204,21 @@ export const useCanvasRun = (api: KetchupEAgentAPI | null, threadId: string | nu
     [api, view.runId, view.interrupt, view.isBusy, view.selectedAnchorIds],
   );
 
+  /** Opens the file picker; picked files are read, added to the candidates and selected, then the choice waits again. */
+  const uploadReference = useCallback(async () => {
+    if (!api || !view.runId || view.interrupt?.type !== "awaiting_anchor_choice" || view.isBusy) return;
+    const interrupt = view.interrupt;
+    try {
+      const picked = await api.canvasUploadReference(view.runId);
+      if (picked) {
+        setView((current) => (current.interrupt === interrupt ? { ...current, isBusy: true, interrupt: null, error: null, phase: "reading_upload" } : current));
+        settled.current();
+      }
+    } catch (cause) {
+      setView((current) => ({ ...current, error: cause instanceof Error ? cause.message : String(cause) }));
+    }
+  }, [api, view.runId, view.interrupt, view.isBusy]);
+
   const addContext = (context: CanvasActionContext) =>
     setView((current) => {
       const key = context.op === "edit" ? `edit:${context.block_id}` : `add:${context.after_block_id}`;
@@ -249,5 +264,5 @@ export const useCanvasRun = (api: KetchupEAgentAPI | null, threadId: string | nu
     view.canvas && view.interrupt?.type === "awaiting_edit" && view.canvas.status !== "finalized" && view.canvas.missing_terms.length > 0 && `${view.canvas.canvas_id}:${view.canvas.version_id}` !== view.submittedTermsKey,
   );
 
-  return { view, attach, sendFeedback, sendMessage, toggleAnchor, submitAnchorChoice, startEditBlock, startAddBlockAfter, removeContext, deleteBlock, updateBlockContent, submitMissingTerms, changeVersion, finalize, close, reopen, showMissingTermsForm };
+  return { view, attach, sendFeedback, sendMessage, uploadReference, toggleAnchor, submitAnchorChoice, startEditBlock, startAddBlockAfter, removeContext, deleteBlock, updateBlockContent, submitMissingTerms, changeVersion, finalize, close, reopen, showMissingTermsForm };
 };

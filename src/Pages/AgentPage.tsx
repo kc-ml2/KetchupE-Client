@@ -490,6 +490,7 @@ const AgentPage = (): React.JSX.Element => {
                     <AnchorChoicePrompt
                       candidates={canvas.interrupt.candidates}
                       recommendedIds={canvas.interrupt.recommended}
+                      onUpload={canvas.interrupt.can_upload ? () => void canvasRun.uploadReference() : undefined}
                       selectedIds={canvas.selectedAnchorIds}
                       disabled={canvas.isBusy}
                       onToggle={canvasRun.toggleAnchor}

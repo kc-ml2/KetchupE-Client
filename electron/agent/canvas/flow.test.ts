@@ -33,7 +33,6 @@ const events: AgentStreamEvent[] = [];
 
 function flow(completions: string[] | ((prompt: string) => string), extra: Partial<ConstructorParameters<typeof CanvasFlow>[0]> = {}) {
   return new CanvasFlow({
-    ...extra,
     db,
     model: extra.model ?? createFixtureClient({ decide: [], complete: completions }),
     retrieval: {
@@ -45,7 +44,15 @@ function flow(completions: string[] | ((prompt: string) => string), extra: Parti
     profile: DEFAULT_POLICY_PROFILE,
     activeCollections: () => ["work"],
     emit: (event) => events.push(event),
+    ...extra,
   });
+}
+
+/** Nothing to reference was found: the flow asks first; these tests answer "write without one". */
+async function withoutReference(instance: CanvasFlow, runId: string) {
+  const asked = lastInterrupt();
+  expect(asked).toMatchObject({ type: "awaiting_anchor_choice", candidates: [] });
+  await instance.resumeAnchorChoice(runId, { document_ids: [], skip: true, anchor_only: false }).done;
 }
 
 const lastInterrupt = () => (events.filter((event) => event.type === "ask_user").at(-1)?.payload as { interrupt: CanvasInterrupt }).interrupt;
@@ -71,6 +78,7 @@ describe("canvas flow", () => {
     const instance = flow([draftJson("초안")]);
     const handle = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "초안 작성", canvasType: "generic" });
     await handle.done;
+    await withoutReference(instance, handle.runId);
     expect(getRun(db, handle.runId).status).toBe("waiting_user");
     const lastSeq = events.filter((event) => event.runId === handle.runId).at(-1)!.seq;
     instance.cancel(handle.runId);
@@ -148,13 +156,19 @@ describe("canvas flow", () => {
     expect(events.some((event) => event.type === "canvas")).toBe(true);
   });
 
-  it("auto-binds a lone template and restores the view after a pause", async () => {
+  it("shows even a lone template first, recommended, and restores the view after a pause", async () => {
     const thread = createThread(db, workspace.id);
     const instance = flow(["proposal", draftJson("워크숍 기안")]);
     await writeFile(join(temporary, "docs", "기안서 양식.md"), "# 기안서 양식\n\n## 제목\n\n기안 제목을 적는다.\n\n## 본문\n\n배경과 내용, 기대효과를 적는다.\n");
     await tomato.sync("work");
     const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "워크숍 기안서 써줘" });
     await started.done;
+    const choice = instance.view(started.runId).interrupt;
+    if (choice?.type !== "awaiting_anchor_choice") throw new Error("expected the template to be shown before drafting");
+    expect(choice.candidates.map((candidate) => candidate.name)).toEqual(["기안서 양식.md"]);
+    expect(choice.recommended).toEqual([choice.candidates[0].document_id]);
+    expect(findCanvasByRun(db, started.runId)).toBeUndefined();
+    await instance.resumeAnchorChoice(started.runId, { document_ids: choice.recommended!, skip: false, anchor_only: false }).done;
     const view = instance.view(started.runId);
     expect(view.interrupt?.type).toBe("awaiting_edit");
     expect(view.canvas?.canvas_type).toBe("proposal");
@@ -168,6 +182,7 @@ describe("canvas flow", () => {
     const instance = flow(["generic", draftJson("메모"), "죄송합니다, JSON이 아닙니다"]);
     const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "아무 문서" });
     await started.done;
+    await withoutReference(instance, started.runId);
     const before = findCanvasByRun(db, started.runId)!.headVersionId;
     await instance.applyEdit(started.runId, { op: "regenerate", feedback: "더 길게" }).done;
     expect(getRun(db, started.runId).status).toBe("waiting_user");
@@ -184,6 +199,7 @@ describe("canvas flow", () => {
     const instance = flow(["generic", "죄송합니다"]);
     const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "아무 문서" });
     await started.done;
+    await withoutReference(instance, started.runId);
     expect(getRun(db, started.runId)).toMatchObject({ status: "failed", errorCode: "MODEL_PROTOCOL" });
   });
 
@@ -300,5 +316,50 @@ describe("canvas flow", () => {
     expect(choice.recommended?.length).toBe(1);
     await instance.resume(started.runId, "취소").done;
     expect(getRun(db, started.runId).status).toBe("cancelled");
+  });
+
+  it("asks instead of drafting when nothing to reference is found: search by name, upload, then draft from the upload", async () => {
+    const thread = createThread(db, workspace.id);
+    const uploadDir = join(temporary, "upload");
+    await mkdir(uploadDir, { recursive: true });
+    await writeFile(join(uploadDir, "B사_NDA.md"), "# 비밀유지계약서\n\n## 제2조 비밀정보\n\n비밀정보는 서면으로 표시된 정보를 말한다.\n");
+    const turns = [
+      JSON.stringify({ kind: "reply", message: "참고할 파일을 올리거나 찾을 문서를 알려 주세요." }),
+      JSON.stringify({ kind: "search", query: "NDA" }),
+    ];
+    const queries: string[][] = [];
+    const model = createFixtureClient({ decide: [] });
+    model.complete = async (input) => input.system ? turns.shift() ?? "{}" : input.prompt.includes("분류하라") ? "contract" : draftJson("B사 비밀유지계약서");
+    const instance = flow([], {
+      model,
+      external: { find: async ({ queries: asked }) => { queries.push(asked); return []; }, load: async () => { throw new Error("unused"); } },
+      uploads: { ingest: async (path) => tomato.ingestFile(path, "upload_test", "B사_NDA.md") },
+      activeCollections: () => [],
+    });
+    // Neither a local template nor a stored contract matches this kind of request.
+    const started = instance.start({ workspaceId: workspace.id, threadId: thread.id, instruction: "B사와 비밀유지 협약 작성해줘" });
+    await started.done;
+    expect(lastInterrupt()).toMatchObject({ type: "awaiting_anchor_choice", candidates: [], can_upload: true });
+    expect(findCanvasByRun(db, started.runId)).toBeUndefined();
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("참고할 기존 계약서를 찾지 못했습니다");
+
+    // A vague yes does not write without a reference; a named search looks again and says it found nothing.
+    await instance.resume(started.runId, "응").done;
+    expect(lastInterrupt().type).toBe("awaiting_anchor_choice");
+    await instance.resume(started.runId, "NDA 찾아봐").done;
+    expect(queries.at(-1)).toEqual(["NDA"]);
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain('"NDA"');
+    expect(findCanvasByRun(db, started.runId)).toBeUndefined();
+
+    // An uploaded file becomes a selected candidate; the person confirms, and the draft names it.
+    expect(() => instance.uploadReferences(started.runId, [join(uploadDir, "사진.png")])).toThrow("PDF");
+    await instance.uploadReferences(started.runId, [join(uploadDir, "B사_NDA.md")]).done;
+    const choice = lastInterrupt();
+    if (choice.type !== "awaiting_anchor_choice") throw new Error("expected the choice to wait again");
+    expect(choice.candidates).toMatchObject([{ name: "B사_NDA.md", source: "upload" }]);
+    expect(choice.recommended).toEqual([choice.candidates[0].document_id]);
+    await instance.resumeAnchorChoice(started.runId, { document_ids: choice.recommended!, skip: false, anchor_only: false }).done;
+    expect(lastInterrupt().type).toBe("awaiting_edit");
+    expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("참고한 기존 계약서: B사_NDA.md (올린 파일)");
   });
 });
