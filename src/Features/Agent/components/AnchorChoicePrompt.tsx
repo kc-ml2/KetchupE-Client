@@ -27,29 +27,17 @@ const AnchorChoicePrompt = ({
   const hasSelection = selectedIds.length > 0;
 
   return (
-    <div className="flex flex-col mb-2 items-start">
+    <div className="flex flex-col mt-4 mb-2 items-start">
       <div className="flex items-start flex-row">
         <img src={ragIcon} alt="Assistant" className="w-7 h-7 object-cover" />
         <div className="px-4 py-3 rounded-2xl leading-tight text-gray-900 dark:text-[#FAFAFA] rounded-br-md mr-12 max-w-[85%] border border-[#E4E4E7] dark:border-[#27272A]">
-          {candidates.length > 0 ? (
-            <p className="text-sm mb-3">
-              참고할 기존 문서를 선택해 주세요. (여러 개 선택 가능)
-              {recommendedIds.length > 0 && " 추천한 문서를 미리 골라 두었습니다."}
-              <span className="block mt-1 text-xs text-[#71717A] dark:text-[#A1A1AA]">
-                채팅으로 "추천대로 진행해", "2번도 참고해"처럼 말하거나 후보에 대해 물어봐도 됩니다.
-              </span>
-            </p>
-          ) : (
-            <p className="text-sm mb-3">
-              참고할 기존 계약서를 찾지 못했습니다.
-              <span className="block mt-1 text-xs text-[#71717A] dark:text-[#A1A1AA]">
-                참고할 파일을 올리거나, 채팅으로 "A사 용역계약서 찾아봐"처럼 찾을 문서를 알려 주세요.
-              </span>
-            </p>
+          {/* 무엇을 찾았고 어떻게 답하면 되는지는 바로 위 응답 메시지가 말한다. 카드는 선택지만 보여 준다. */}
+          {candidates.length > 0 && (
+            <p className="text-sm mb-3">참고할 문서 (여러 개 선택 가능)</p>
           )}
 
           {/* 후보 문서 목록 (다중 선택 토글) */}
-          <div className="flex flex-col gap-1.5 mb-3">
+          <div className={`flex flex-col gap-1.5 ${candidates.length ? "mb-3" : ""}`}>
             {candidates.map((candidate, index) => {
               const isSelected = selectedIds.includes(candidate.document_id);
               const isRecommended = recommendedIds.includes(candidate.document_id);
