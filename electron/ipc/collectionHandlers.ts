@@ -8,13 +8,14 @@ import type { AgentRuntime } from "../agent/runtime.ts";
 import { MARU_STORAGE_PREFIX, setCollectionActive } from "../agent/store.ts";
 import { TOMATO_LONG_CALL_TIMEOUT_MS } from "../tomato/tomatoClient.ts";
 import { WorkSources } from "../work/sources.ts";
+import { isHiddenCollection } from "../tomato/filePolicy.ts";
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 function collectionNameFor(folder: string, taken: Set<string>): string {
   const cleaned = basename(folder).normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+/, "").slice(0, 40);
-  // "maru_" is reserved for remote MARU indexes, which are hidden from local collections.
-  const safe = cleaned.startsWith("maru_") ? `local-${cleaned}` : cleaned;
+  // "maru_" and "upload_" are reserved for the app's own indexes, which are hidden from local collections.
+  const safe = isHiddenCollection(cleaned) ? `local-${cleaned}` : cleaned;
   const base = NAME_PATTERN.test(safe) ? safe : `folder-${Date.now().toString(36)}`;
   let name = base;
   for (let suffix = 2; taken.has(name); suffix += 1) name = `${base}-${suffix}`;
@@ -24,7 +25,7 @@ function collectionNameFor(folder: string, taken: Set<string>): string {
 export function registerCollectionHandlers(runtime: AgentRuntime, handle: typeof ipcMain.handle = ipcMain.handle.bind(ipcMain), assertActive: () => void = () => undefined): void {
   const locationSchema = z.object({ kind: z.enum(["local", "maru"]), id: z.string().min(1), path: z.string() });
   const rootFor = (id: string) => {
-    const collection = runtime.collections().find((item) => item.name === id && !item.name.startsWith("maru_"));
+    const collection = runtime.collections().find((item) => item.name === id && !isHiddenCollection(item.name));
     if (!collection) throw new Error("등록된 폴더를 찾을 수 없습니다.");
     return collection.path;
   };

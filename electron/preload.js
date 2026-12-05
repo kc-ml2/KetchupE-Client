@@ -73,6 +73,7 @@ function agentAPI(sessionId) {
   startCanvas: (input) => invoke('canvas:start', input),
   canvasEdit: (runId, op, displayText) => invoke('canvas:edit', runId, op, displayText),
   canvasAnchorChoice: (runId, choice) => invoke('canvas:anchorChoice', runId, choice),
+  canvasUploadReference: (runId) => invoke('canvas:uploadReference', runId),
   loadCanvas: (runId) => invoke('canvas:load', runId),
   openCanvasSource: (canvasId, documentId) => invoke('canvas:openSource', canvasId, documentId),
 };

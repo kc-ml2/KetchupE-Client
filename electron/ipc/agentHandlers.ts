@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { ipcMain, shell } from "electron";
+import { BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { InteractionKind, MemoryInput, StartRunInput } from "../../src/app-types/Agent.types.ts";
 import type { AnchorChoiceResumeContent, CanvasEditOp, StartCanvasInput } from "../../src/app-types/CanvasEdit.types.ts";
 import type { AgentRuntime } from "../agent/runtime.ts";
+import { READABLE_REFERENCE } from "../agent/canvas/flow.ts";
 import { businessInputSchema } from "../business/contracts.ts";
 import { addMemory, confirmMemory, deleteMemory, listMemories, setMemoryPinned, updateMemory } from "../agent/memory.ts";
 import { getRunAction, createThread, deleteThread, findOpenRun, getWorkspace, listThreads, loadThread, recordInteraction, renameThread, setMemoryEnabled, DEFAULT_WORKSPACE_ID } from "../agent/store.ts";
@@ -37,6 +38,20 @@ export function registerAgentHandlers(runtime: AgentRuntime, handle: typeof ipcM
   handle("canvas:anchorChoice", (_event, runId: string, choice: AnchorChoiceResumeContent) => {
     runtime.harness.assertAvailable(runId);
     runtime.canvas.resumeAnchorChoice(runId, choice);
+  });
+  // The person picks contract files to reference while the draft waits for its reference choice.
+  handle("canvas:uploadReference", async (event, rawRunId: unknown) => {
+    const runId = z.string().min(1).parse(rawRunId);
+    runtime.harness.assertAvailable(runId);
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = { properties: ["openFile", "multiSelections"], title: "참고할 계약서 선택", filters: [{ name: "문서", extensions: [...READABLE_REFERENCE].map((extension) => extension.slice(1)) }] };
+    const picked = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+    assertActive();
+    if (picked.canceled || !picked.filePaths.length) return false;
+    await runtime.assertSourcePaths(picked.filePaths);
+    runtime.harness.assertAvailable(runId);
+    runtime.canvas.uploadReferences(runId, picked.filePaths);
+    return true;
   });
   handle("canvas:load", (_event, runId: string) => runtime.canvas.view(runId));
   handle("canvas:openSource", async (_event, canvasId: string, documentId: string) => {

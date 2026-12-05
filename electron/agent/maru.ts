@@ -137,6 +137,40 @@ export class MaruClient {
     return rankExcerpts(settled.flatMap((item) => item.status === "fulfilled" ? [item.value] : []));
   }
 
+  /**
+   * Files whose name contains any of `queries` (a literal match), across the storages not excluded. Used to list stored documents
+   * that could serve as a reference, e.g. earlier contracts; the caller decides which ones to read.
+   */
+  async findFiles(queries: string[], excludedStorageIds: string[], signal: AbortSignal, maxResults = 20): Promise<ExternalDocumentRef[]> {
+    const terms = [...new Set(queries.map((query) => query.trim()).filter(Boolean))].slice(0, MAX_KEYWORDS);
+    if (!terms.length) return [];
+    const scopes: Array<string | undefined> = excludedStorageIds.length
+      ? (await this.listStorages(signal)).map((storage) => storage.storageId).filter((id) => !excludedStorageIds.includes(id))
+      : [undefined];
+    if (!scopes.length) return [];
+    const calls = terms.flatMap((query) => scopes.map((storageId) => ({ query, storageId }))).slice(0, MAX_SEARCH_CALLS);
+    const settled = await Promise.allSettled(calls.map(({ query, storageId }) => this.callPayload("find_storage", {
+      query,
+      ...(storageId ? { storage_id: storageId } : {}),
+      search_in: "filename",
+      max_results: maxResults,
+    }, signal)));
+    signal.throwIfAborted();
+    if (settled.every((item) => item.status === "rejected")) throw (settled[0] as PromiseRejectedResult).reason;
+    const found = new Map<string, ExternalDocumentRef>();
+    for (const item of settled) {
+      if (item.status !== "fulfilled") continue;
+      const parsed = findResultSchema.safeParse(item.value);
+      if (!parsed.success) continue;
+      for (const result of parsed.data.results) {
+        if (result.type && result.type !== "file") continue;
+        const document = toDocumentRef(result);
+        if (!found.has(document.refId)) found.set(document.refId, document);
+      }
+    }
+    return [...found.values()].slice(0, maxResults);
+  }
+
   async readDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<IngestedSource> {
     const file = await this.authorizeDocument(document, signal);
     if (!file.download?.url || file.download.status !== "ready") {

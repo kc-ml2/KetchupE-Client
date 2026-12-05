@@ -24,6 +24,7 @@ function fakeApi() {
     loadCanvas: vi.fn().mockResolvedValue({ canvas: null, interrupt: null }),
     canvasEdit: vi.fn().mockResolvedValue(undefined),
     canvasAnchorChoice: vi.fn().mockResolvedValue(undefined),
+    resumeRun: vi.fn().mockResolvedValue(undefined),
     onAgentEvent: vi.fn((next: (event: AgentStreamEvent) => void) => {
       listener = next;
       return () => undefined;
@@ -54,6 +55,21 @@ describe("useCanvasRun", () => {
     await act(() => result.current.sendFeedback("더 짧게"));
     expect(api.canvasEdit).toHaveBeenCalledWith("run-1", { op: "edit", block_id: "blk_001_001", feedback: "더 짧게" }, "더 짧게");
     expect(result.current.view.isBusy).toBe(true);
+  });
+
+  it("preselects the recommended references and sends chat without selected blocks to the run", async () => {
+    const { api, emit } = fakeApi();
+    const { result } = renderHook(() => useCanvasRun(api, "thread-1", () => undefined));
+    act(() => result.current.attach("run-9"));
+    emit({ runId: "run-9", seq: 1, type: "ask_user", payload: { interrupt: { type: "awaiting_anchor_choice", candidates: [{ document_id: "maru:r1", name: "법무팀/A사_용역계약서.pdf", score: 0.5, source: "maru" }], recommended: ["maru:r1"] } } });
+    expect(result.current.view.selectedAnchorIds).toEqual(["maru:r1"]);
+    await act(() => result.current.sendMessage("추천대로 진행해"));
+    expect(api.resumeRun).toHaveBeenCalledWith("run-9", "추천대로 진행해");
+    expect(result.current.view).toMatchObject({ isBusy: true, phase: "interpreting", interrupt: null });
+    emit({ runId: "run-9", seq: 2, type: "ask_user", payload: { interrupt: { type: "awaiting_edit", canvas_id: "c1", can_undo: false, can_redo: false } } });
+    await act(() => result.current.sendMessage("제1조는 무슨 내용이야?"));
+    expect(api.resumeRun).toHaveBeenLastCalledWith("run-9", "제1조는 무슨 내용이야?");
+    expect(api.canvasEdit).not.toHaveBeenCalled();
   });
 
   it("restores an open canvas run when the thread is opened", async () => {

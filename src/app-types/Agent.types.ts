@@ -157,6 +157,8 @@ export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
   startCanvas(input: StartCanvasInput): Promise<{ runId: string }>;
   canvasEdit(runId: string, op: CanvasEditOp, displayText?: string): Promise<void>;
   canvasAnchorChoice(runId: string, choice: AnchorChoiceResumeContent): Promise<void>;
+  /** 참고할 계약서 파일을 골라 올린다. 취소하면 false. */
+  canvasUploadReference(runId: string): Promise<boolean>;
   loadCanvas(runId: string): Promise<{ canvas: ContractCanvas | null; interrupt: CanvasInterrupt | null }>;
   openCanvasSource(canvasId: string, documentId: string): Promise<void>;
 
