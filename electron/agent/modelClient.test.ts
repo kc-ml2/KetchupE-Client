@@ -110,6 +110,24 @@ it("turns thinking off on policy decisions", async () => {
   expect(body).not.toHaveProperty("reasoning_effort");
 });
 
+it("leaves the model's thinking default when thinking: \"model\"", async () => {
+  let body: Record<string, unknown> | undefined;
+  vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const chunks = [
+      { choices: [{ delta: { role: "assistant", content: "o" } }] },
+      { choices: [{ delta: { content: "k" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
+    ];
+    return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+  }));
+
+  const client = createLiteLLMClient({ baseURL: "https://gateway.example.com/v1/", apiKey: "test", thinking: "model" });
+  await expect(client.complete({ prompt: "hello" }, DEFAULT_POLICY_PROFILE, new AbortController().signal)).resolves.toBe("ok");
+  expect(body).toMatchObject({ stream: true });
+  expect(body).not.toHaveProperty("chat_template_kwargs");
+  expect(body).not.toHaveProperty("reasoning_effort");
+});
+
 const unavailable = (status = 400) => new Response(JSON.stringify({ error: { message: "Invalid model name passed in model=retired. secret-key-must-not-escape", code: status } }), { status, headers: { "content-type": "application/json" } });
 const modelsResponse = (ids: string[]) => new Response(JSON.stringify({ data: ids.map((id) => ({ id })) }));
 const retiredProfile = { ...DEFAULT_POLICY_PROFILE, modelAlias: "retired" };

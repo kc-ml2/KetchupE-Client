@@ -100,6 +100,12 @@ export type LiteLLMClientOptions = {
   apiKey: string;
   onCall?: (info: ModelCallInfo) => void;
   prompts?: PromptOverrides;
+  /**
+   * `"off"` (default) sends `chat_template_kwargs: { enable_thinking: false }` with every call.
+   * `"model"` leaves the model's own thinking default: upstreams that reject the field answer HTTP 400,
+   * and an evaluation that compares models must not override the model default.
+   */
+  thinking?: "off" | "model";
 };
 
 export function toAgentError(error: unknown): AgentError {
@@ -157,6 +163,7 @@ const NO_THINKING = { [PROVIDER_NAME]: { chat_template_kwargs: { enable_thinking
 
 export function createLiteLLMClient(options: LiteLLMClientOptions): ModelClient {
   const self: ModelClient = {} as ModelClient;
+  const providerOptions = options.thinking === "model" ? undefined : NO_THINKING;
   const report = (info: ModelCallInfo) => {
     self.lastCall = info;
     options.onCall?.(info);
@@ -197,7 +204,7 @@ export function createLiteLLMClient(options: LiteLLMClientOptions): ModelClient 
         maxRetries: 0,
         tools: { [toolName]: tool({ description, inputSchema: schema }) },
         toolChoice: { type: "tool", toolName },
-        providerOptions: NO_THINKING,
+        providerOptions,
         onLanguageModelCallEnd: ({ usage, finishReason }) => report({
           purpose,
           modelAlias: request.alias,
@@ -247,7 +254,7 @@ export function createLiteLLMClient(options: LiteLLMClientOptions): ModelClient 
       const request = requestModel(profile.modelAlias);
       try {
         // Streamed so long drafts keep bytes flowing; a silent request is cut at the gateway proxy's ~100s idle limit (HTTP 524).
-        const result = streamText({ model: request.model, system: input.system, prompt: input.prompt, maxOutputTokens: input.maxOutputTokens, abortSignal: signal, maxRetries: 0, providerOptions: NO_THINKING, onError: () => undefined });
+        const result = streamText({ model: request.model, system: input.system, prompt: input.prompt, maxOutputTokens: input.maxOutputTokens, abortSignal: signal, maxRetries: 0, providerOptions, onError: () => undefined });
         let text = "";
         for await (const part of result.fullStream) {
           if (part.type === "text-delta") text += part.text;
@@ -271,7 +278,7 @@ export function createLiteLLMClient(options: LiteLLMClientOptions): ModelClient 
           prompt: messages.prompt,
           abortSignal: signal,
           maxRetries: 0,
-          providerOptions: NO_THINKING,
+          providerOptions,
           onError: () => undefined,
         });
         let ttftMs: number | undefined;
