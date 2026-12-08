@@ -28,6 +28,7 @@ import { fitSheetContext, profileContext } from "./profileContext.ts";
 import type { ContextSheet } from "./profileContext.ts";
 
 export type ExcelJobs = {
+  edit?: (bytes: Uint8Array, edits: WorkbookEdit[], signal: AbortSignal) => ReturnType<typeof applyEdits>;
   profile: (
     bytes: Uint8Array,
     signal: AbortSignal,
@@ -243,7 +244,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
       if (state?.editSteps?.length) {
         if (editInputs?.length !== 1) throw new Error("편집 재생에는 원본 파일 하나가 필요합니다.");
         let bytes = editInputs[0].bytes;
-        for (const edits of state.editSteps) bytes = (await applyEdits(bytes, edits)).bytes;
+        for (const edits of state.editSteps) bytes = (await (io.edit ? io.edit(bytes, edits, signal) : applyEdits(bytes, edits))).bytes;
         outputs.unshift({ name: `${fileStem(editInputs[0].name.replace(/\.xlsx$/i, ""))}-수정.xlsx`, bytes });
       }
       onTrace?.({ phase: "export", durationMs: Date.now() - started, outputBytes: outputs.reduce((size, file) => size + file.bytes.length, 0) });
@@ -569,8 +570,11 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
           if (inputs.length !== 1) throw new ExcelError("UNSUPPORTED", "워크북 편집에는 입력 파일 하나만 선택하세요.");
           if ((state.editSteps?.length ?? 0) >= LIMITS.editSteps) throw new ExcelError("LIMIT", "편집 스텝 한도를 초과했습니다.");
           let bytes: Uint8Array = inputs[0].bytes;
-          for (const edits of state.editSteps ?? []) bytes = (await applyEdits(bytes, edits)).bytes;
-          const result = await applyEdits(bytes, next.edits.map(e => ({ ...e, sheet: next.sheet })));
+          const started = Date.now();
+          for (const edits of state.editSteps ?? []) bytes = (await (io.edit ? io.edit(bytes, edits, signal) : applyEdits(bytes, edits))).bytes;
+          const edits = next.edits.map(e => ({ ...e, sheet: next.sheet }));
+          const result = await (io.edit ? io.edit(bytes, edits, signal) : applyEdits(bytes, edits));
+          onTrace?.({ phase: "edit", durationMs: Date.now() - started });
           const steps = [...(state.editSteps ?? []), result.applied];
           if (JSON.stringify({ ...savedState(state), editSteps: steps }).length > 800000) throw new ExcelError("LIMIT", "편집 checkpoint 크기 한도를 초과했습니다.");
           state.editSteps = steps;

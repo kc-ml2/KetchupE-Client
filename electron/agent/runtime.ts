@@ -219,6 +219,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const excelJobs = (run: <J extends ExcelJob>(job: J, signal: AbortSignal) => Promise<unknown>): ExcelJobs => ({
     profile: (bytes, signal, query, inspection) => run({ kind: "profile", bytes, query, inspection }, signal) as ReturnType<ExcelJobs["profile"]>,
     analyze: (files, plan, signal) => run({ kind: "analyze", files, plan }, signal) as ReturnType<ExcelJobs["analyze"]>,
+    edit: (bytes, edits, signal) => run({ kind: "edit", bytes, edits }, signal) as ReturnType<NonNullable<ExcelJobs["edit"]>>,
     export: (report, format, signal) => run({ kind: "export", report, format }, signal) as ReturnType<ExcelJobs["export"]>,
   });
   const excelTool = createExcelTool({

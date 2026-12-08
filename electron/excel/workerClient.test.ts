@@ -48,9 +48,19 @@ it("still terminates slow parsing when the caller deadline aborts", async () => 
   await expect(pending).rejects.toThrow("중단");
   expect(process.kill).toHaveBeenCalledOnce();
 });
-it("retains the export timeout", async () => {
+it("serializes edit jobs and returns the preservation result", async () => {
+  const process = child();
+  const input: ExcelJob = { kind: "edit", bytes: new Uint8Array([1]), edits: [{ sheet: "Sheet1", cell: "A1", value: 2 }] };
+  const result = { bytes: new Uint8Array([2]), applied: input.edits, check: { passed: true } };
+  const pending = executeExcelJob("worker", input, new AbortController().signal);
+  process.emit("spawn");
+  await vi.waitFor(() => expect(process.postMessage).toHaveBeenCalledWith(input));
+  process.emit("message", { ok: true, result });
+  await expect(pending).resolves.toEqual(result);
+});
+it.each(["export", "edit"] as const)("retains the %s timeout", async (kind) => {
   vi.useFakeTimers(); const other = child();
-  const timed = executeExcelJob("worker", { kind: "export" } as ExcelJob, new AbortController().signal);
+  const timed = executeExcelJob("worker", { kind } as ExcelJob, new AbortController().signal);
   const assertion = expect(timed).rejects.toThrow("60초");
   await vi.advanceTimersByTimeAsync(30000);
   expect(other.kill).not.toHaveBeenCalled();

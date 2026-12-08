@@ -3,7 +3,7 @@ import type { BusinessField } from "../../src/app-types/BusinessTool.types.ts";
 import type { WorkflowRoute } from "../agent/router.ts";
 
 export const businessTraceSchema = z.object({
-  phase: z.enum(["files", "profile", "model", "analysis", "export", "error"]), durationMs: z.number().nonnegative(),
+  phase: z.enum(["files", "profile", "model", "analysis", "edit", "export", "error"]), durationMs: z.number().nonnegative(),
   operation: z.enum(["revision"]).optional(),
   attempt: z.number().int().nonnegative().optional(), rowCount: z.number().int().nonnegative().optional(),
   outputBytes: z.number().int().nonnegative().optional(),

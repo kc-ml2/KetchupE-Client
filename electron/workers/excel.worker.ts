@@ -1,3 +1,4 @@
+import { applyEdits } from "../excel/editWorkbook.ts";
 import { ExcelError } from "../excel/limits.ts";
 import { analysisPlan } from "../excel/contracts.ts";
 import { profileWorkbook, readAnalysisInputs } from "../excel/workbook.ts";
@@ -9,7 +10,8 @@ process.parentPort.on("message", async (event: { data: ExcelJob }) => {
   let reply: ExcelReply;
   try {
     const job = event.data;
-    if (job.kind === "profile") reply = { ok: true, result: await profileWorkbook(job.bytes, job.query, job.inspection) };
+    if (job.kind === "edit") reply = { ok: true, result: await applyEdits(job.bytes, job.edits) };
+    else if (job.kind === "profile") reply = { ok: true, result: await profileWorkbook(job.bytes, job.query, job.inspection) };
     else if (job.kind === "analyze") {
       const plan = analysisPlan.parse(job.plan);
       const { rows, blankRows, sourceNotes, rowSources } = await readAnalysisInputs(job.files, plan);

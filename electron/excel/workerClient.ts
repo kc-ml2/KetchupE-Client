@@ -1,11 +1,13 @@
 import { EXCEL_LIMITS as L, ExcelError, type ExcelErrorCode } from "./limits.ts";
+import type { applyEdits, WorkbookEdit } from "./editWorkbook.ts";
 import { utilityProcess } from "electron";
 import type { UtilityProcess } from "electron";
 import type { Analysis, AnalysisPlan, ProfileInspection, Report, WorkbookInput, WorkbookProfile } from "./contracts.ts";
 
-export type ExcelJob = { kind: "profile"; bytes: Uint8Array; query?: string; inspection?: ProfileInspection } | { kind: "analyze"; files: WorkbookInput[]; plan: AnalysisPlan } | { kind: "export"; report: Report; format: "html" | "xlsx" };
-export type ExcelReply = { ok: true; result: WorkbookProfile | Analysis | Uint8Array } | { ok: false; error: string; code?: ExcelErrorCode };
-type JobResult<J extends ExcelJob> = J extends { kind: "profile" } ? WorkbookProfile : J extends { kind: "analyze" } ? Analysis : Uint8Array;
+type EditResult = Awaited<ReturnType<typeof applyEdits>>;
+export type ExcelJob = { kind: "edit"; bytes: Uint8Array; edits: WorkbookEdit[] } | { kind: "profile"; bytes: Uint8Array; query?: string; inspection?: ProfileInspection } | { kind: "analyze"; files: WorkbookInput[]; plan: AnalysisPlan } | { kind: "export"; report: Report; format: "html" | "xlsx" };
+export type ExcelReply = { ok: true; result: WorkbookProfile | Analysis | Uint8Array | EditResult } | { ok: false; error: string; code?: ExcelErrorCode };
+type JobResult<J extends ExcelJob> = J extends { kind: "profile" } ? WorkbookProfile : J extends { kind: "analyze" } ? Analysis : J extends { kind: "edit" } ? EditResult : Uint8Array;
 
 /** One utility process reused by sequential jobs so the worker's parsed-workbook cache survives inspect/analyze turns. Abort or timeout kills it; the next job respawns. */
 export function createExcelWorker(workerPath: string) {
@@ -39,8 +41,8 @@ export function createExcelWorker(workerPath: string) {
         else finish(new ExcelError(reply.code ?? "CONTRACT", reply.error), undefined, true);
       };
       // Workbook parsing can exceed 30 seconds; profile/analyze use the submission deadline and cancellation.
-      const timer = job.kind === "export"
-        ? setTimeout(() => finish(new Error("엑셀 파일 출력이 60초를 초과했습니다. 데이터 범위를 줄여 주세요.")), L.workerMs)
+      const timer = (job.kind === "export" || job.kind === "edit")
+        ? setTimeout(() => finish(new Error("엑셀 파일 출력 또는 편집이 60초를 초과했습니다. 데이터 범위를 줄여 주세요.")), L.workerMs)
         : undefined;
       signal.addEventListener("abort", abort, { once: true });
       process.on("exit", exit);
