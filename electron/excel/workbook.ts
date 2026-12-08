@@ -86,7 +86,11 @@ function value(cell: ExcelJS.Cell): Cell {
   }
   if (v && typeof v === "object" && "error" in v) throw new Error(`${source.address}: Excel 오류 ${v.error}. 해당 수식이나 원본 값을 확인해 주세요.`);
   if (v == null) return null;
-  if (v instanceof Date && Number.isFinite(v.getTime())) return v.toISOString().endsWith("T00:00:00.000Z") ? v.toISOString().slice(0, 10) : v.toISOString();
+  if (v instanceof Date) {
+    // A date-formatted formula whose cached result is an error (#N/A, #VALUE!, …) comes back from ExcelJS as an invalid Date, not as a date.
+    if (!Number.isFinite(v.getTime())) throw new Error(`${source.address}: 날짜 형식 셀의 수식 결과가 비어 있거나 오류입니다.`);
+    return v.toISOString().endsWith("T00:00:00.000Z") ? v.toISOString().slice(0, 10) : v.toISOString();
+  }
   if (typeof v === "string" && v.length <= 2000) return v;
   if (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER) return v;
   if (typeof v === "boolean") return String(v);
@@ -103,7 +107,7 @@ function cellMetadata(cell: ExcelJS.Cell): CellMetadata {
   let raw: Cell = null, error: string | undefined;
   try { raw = value(source); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
   const original = isFormula(source) ? source.result : source.value;
-  const date = original instanceof Date ? original : undefined;
+  const date = original instanceof Date && Number.isFinite(original.getTime()) ? original : undefined;
   const dateSerial = date ? date.getTime() / 86400000 + 25569 - (source.worksheet.workbook.properties.date1904 ? 1462 : 0) : undefined;
   let display = raw === null ? "" : String(raw);
   try { display = format(numFmt, dateSerial ?? raw ?? "", { date1904: !!source.worksheet.workbook.properties.date1904 }); }
