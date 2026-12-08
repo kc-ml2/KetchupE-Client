@@ -230,3 +230,22 @@ it("reads ISO date cells (t=\"d\") as dates instead of their leading year number
   const profile = await profileWorkbook(await zip.generateAsync({ type: "uint8array" }));
   expect(profile.sheets[0].preview.slice(1).map(row => row.cells[0])).toEqual(["2026-10-19T09:00:00.000Z", "2026-10-20"]);
 });
+
+it("profiles date-formatted formulas whose cached result is an error instead of throwing Invalid time value", async () => {
+  // ExcelJS reads such a cell (e.g. =NA() under m/d/yyyy) as an invalid Date; financial models carry them often.
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet("재무");
+  sheet.getRow(1).values = ["항목", "기준일", "만기일", "할인율"];
+  sheet.getRow(2).values = ["채권"];
+  sheet.getCell("B2").value = { formula: "NA()", result: { error: "#N/A" } };
+  sheet.getCell("C2").value = { formula: "DATE(2026, 1, 31)", result: 46053 };
+  sheet.getCell("B3").value = { formula: "B2+1", result: { error: "#VALUE!" } };
+  sheet.getCell("B2").numFmt = "mmm-yy"; sheet.getCell("B3").numFmt = "m/d/yyyy"; sheet.getCell("C2").numFmt = "m/d/yyyy";
+  const profile = (await profileWorkbook(await bytesOf(book))).sheets[0];
+  expect(profile.metadata.B2).toMatchObject({ numFmt: "mmm-yy", display: "" });
+  expect(profile.metadata.B2.error).toContain("수식 결과가 비어 있거나 오류입니다");
+  expect(profile.metadata.B2).not.toHaveProperty("dateTime");
+  expect(profile.metadata.B3).not.toHaveProperty("dateTime");
+  expect(profile.metadata.C2).toHaveProperty("dateTime", "2026-01-31T00:00:00.000Z");
+  expect(profile.preview.find(row => row.row === 2)?.cells).toEqual(["채권", null, "2026-01-31", null]);
+  expect(profile.issues).toEqual(expect.arrayContaining([expect.objectContaining({ address: "B2", message: expect.stringContaining("B2: 날짜 형식 셀") }), expect.objectContaining({ address: "B3" })]));
+});
