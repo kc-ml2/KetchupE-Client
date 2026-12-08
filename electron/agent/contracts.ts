@@ -32,7 +32,6 @@ export const REASON_CODES = [
   "NO_RETRIEVAL_NEEDED",
   "MISSING_EVIDENCE",
   "QUERY_REWRITE",
-  "NEED_NEIGHBORS",
   "MISSING_USER_INPUT",
   "CONFLICTING_EVIDENCE",
   "ENOUGH_EVIDENCE",
@@ -78,7 +77,7 @@ export type ExternalDocumentRef = {
 };
 
 export type Observation =
-  | { kind: "search"; resultIds: string[]; effectiveMode: "keyword" | "semantic" | "hybrid"; latencyMs: number }
+  | { kind: "search"; resultIds: string[]; effectiveMode: "keyword"; latencyMs: number }
   | { kind: "external"; tool: string; result: string; latencyMs: number }
   | { kind: "user"; messageId: string }
   | { kind: "verification"; supported: boolean; missingClaims: string[]; confidence: number }
@@ -99,8 +98,7 @@ export type PolicyState = {
   userGoal: string;
   workflow?: { id: string; routes: Array<{ id: string; description: string }> };
   selectedMemories: SelectedMemory[];
-  activeCollections: string[];
-  /** MARU storages the user turned off; every other accessible storage is searched with local collections. */
+  /** MARU storages the user turned off; every other accessible storage is searched. */
   excludedMaruStorages?: string[];
   availableTools?: ToolDescriptor[];
   failedTools?: string[];
@@ -125,8 +123,7 @@ const probability = z.number().min(0).max(1);
 
 const searchDecision = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("call_tool"), toolId: z.string().min(1), arguments: z.record(z.string(), z.unknown()) }),
-  z.object({ tool: z.literal("search_local_docs"), query: z.string(), evidenceId: z.string().optional() }),
-  z.object({ tool: z.literal("get_document_context"), query: z.string().optional(), evidenceId: z.string() }),
+  z.object({ tool: z.literal("search_documents"), query: z.string(), evidenceId: z.string().optional() }),
   z.object({ tool: z.literal("browse_storage"), arguments: browseStorageArguments.optional() }),
   z.object({ tool: z.literal("find_storage"), arguments: findStorageArguments }),
   z.object({ tool: z.literal("read_external_document"), ref_id: z.string(), query: z.string().optional() }),
@@ -276,11 +273,8 @@ export function validateDecision(raw: unknown, state: PolicyState, allowedAction
         const { toolId } = decision.search;
         if (!state.availableTools?.some((tool) => tool.id === toolId) || state.failedTools?.includes(toolId)) return invalid("call_tool requires an available tool");
       }
-      if (decision.search.tool === "search_local_docs" && !decision.search.query?.trim()) return invalid("search_local_docs requires query");
-      if (decision.search.tool === "get_document_context") {
-        const evidenceId = decision.search.evidenceId;
-        const known = state.evidence.some((item) => item.evidenceId === evidenceId);
-        if (!known) return invalid("get_document_context requires an existing evidenceId");
+      if (decision.search.tool === "search_documents" && !decision.search.query?.trim()) {
+        return invalid("search_documents requires query");
       }
       if (decision.search.tool === "browse_storage" || decision.search.tool === "find_storage") {
         if (!state.maruAvailable) return invalid("MARU is not configured");

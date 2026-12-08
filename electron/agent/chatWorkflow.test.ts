@@ -1,11 +1,7 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
-import { PIPELINE_PROFILE, Tomato } from "../tomato/tomato.ts";
 import { AgentError, type PolicyDecision, type PolicyProfile, type PolicyState } from "./contracts.ts";
 import { Harness } from "./harness.ts";
 import { WorkflowHandoff } from "./workflows.ts";
@@ -14,44 +10,40 @@ import { addMemory, confirmMemory, proposeMemory } from "./memory.ts";
 import { createFixtureClient, type FixtureScript } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, DEFAULT_POLICY_PROFILE, buildAnswerMessages, buildPolicyMessages, GENERAL_ANSWER_SYSTEM, ANSWER_SYSTEM, gatedDecision, smallTalkDecision } from "./policy.ts";
 import { ToolRegistry } from "./toolRegistry.ts";
-import { appendMessage, excludedMaruStorages, createThread, deleteThread, ensureWorkspace, getRun, inactiveCollections, listThreads, loadThread, setCollectionActive } from "./store.ts";
-import { tomatoTools, type SearchTools } from "./tools.ts";
+import { appendMessage, excludedMaruStorages, createThread, deleteThread, ensureWorkspace, getRun, listThreads, loadThread, setCollectionActive } from "./store.ts";
+import type { SearchTools } from "./tools.ts";
 import { readTrace, transitions } from "./trace.ts";
 import { buildRunTrace } from "./telemetry.ts";
 
 const base = { taskDifficulty: 1, predictedSuccess: 0.8, evidenceSufficiency: 0.5, policyVersion: "orchestration-1" } as const;
-const search = (query: string): PolicyDecision => ({ ...base, action: "SEARCH", reasonCode: "MISSING_EVIDENCE", search: { tool: "search_local_docs", query } });
+const search = (query: string): PolicyDecision => ({ ...base, action: "SEARCH", reasonCode: "MISSING_EVIDENCE", search: { tool: "search_documents", query } });
 const answer: PolicyDecision = { ...base, action: "ANSWER", reasonCode: "ENOUGH_EVIDENCE" };
 
-let temporary: string;
-let tomato: Tomato;
+const HANDBOOK = "퇴직 시 미사용 연차는 퇴직일 기준으로 수당으로 정산한다. 경조사 휴가는 5일이다.";
+const handbookDocument = { refId: "work-handbook", provider: "maru" as const, storageId: "fixture", storageName: "인사팀", path: "인사 규정.md" };
+
+/** Stands in for the shared storage: every question but the deliberately-missed one finds the handbook excerpt. */
+function maruFixture(): NonNullable<SearchTools["maru"]> {
+  return {
+    call: async () => { throw new Error("chat retrieval must not call find_storage directly"); },
+    readDocument: async (document) => ({ document, text: HANDBOOK }),
+    searchExcerpts: async (question) => question.includes("available tools list") ? [] : [{ document: handbookDocument, text: HANDBOOK }],
+  };
+}
+
 const db = openAgentDb(":memory:");
 const workspace = ensureWorkspace(db);
 
-function harness(script: FixtureScript, events: AgentStreamEvent[] = [], policy: PolicyProfile = DEFAULT_POLICY_PROFILE, maru?: NonNullable<SearchTools["maru"]>, trolley?: SearchTools["trolley"], toolRegistry?: ToolRegistry) {
+function harness(script: FixtureScript, events: AgentStreamEvent[] = [], policy: PolicyProfile = DEFAULT_POLICY_PROFILE, maru?: NonNullable<SearchTools["maru"]> | null, trolley?: SearchTools["trolley"], toolRegistry?: ToolRegistry) {
   return new ChatWorkflow({
     db,
     model: createFixtureClient(script),
     toolRegistry,
-    tools: { ...tomatoTools(tomato, { mode: "hybrid", topK: 8 }), ...(maru ? { maru } : {}), ...(trolley ? { trolley } : {}) },
-    profiles: { retrieval: PIPELINE_PROFILE, policy, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
-    activeCollections: () => ["work"],
+    tools: { ...(maru === null ? {} : { maru: maru ?? maruFixture() }), ...(trolley ? { trolley } : {}) },
+    profiles: { retrieval: {}, policy, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
     emit: (event) => events.push(event),
   });
 }
-
-beforeAll(async () => {
-  temporary = await mkdtemp(join(tmpdir(), "harness-"));
-  const documents = join(temporary, "docs");
-  await mkdir(documents);
-  await writeFile(join(documents, "handbook.md"), "# 인사 규정\n\n## 연차\n\n퇴직 시 미사용 연차는 퇴직일 기준으로 수당으로 정산한다.\n\n## 휴가\n\n경조사 휴가는 5일이다.\n");
-  tomato = new Tomato(join(temporary, "home"));
-  await tomato.registerCollection(documents, "work");
-});
-
-afterAll(async () => {
-  await rm(temporary, { recursive: true, force: true });
-});
 
 describe("chat workflow", () => {
   it.each(["llm", "gated", "always-search"] as const)("answers general questions without policy, retrieval or tool discovery under %s", async (strategy) => {
@@ -65,21 +57,19 @@ describe("chat workflow", () => {
       return "운전자본은 유동자산에서 유동부채를 뺀 값입니다.";
     } });
     const decide = vi.spyOn(model, "decide");
-    const search = vi.fn();
     const authorizeContext = vi.fn();
     const events: AgentStreamEvent[] = [];
     const agent = new ChatWorkflow({
-      db, model, tools: { ...tomatoTools(tomato, { mode: "hybrid", topK: 8 }), search },
+      db, model, tools: { maru: maruFixture() },
       toolsReady: new Promise(() => {}), authorizeContext,
       profiles: { retrieval: {}, policy: { ...DEFAULT_POLICY_PROFILE, strategy }, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
-      activeCollections: () => ["work"], emit: (event) => events.push(event),
+      emit: (event) => events.push(event),
     });
     const handle = agent.startRun({ workspaceId: workspace.id, threadId: thread.id, text: "자세히 설명해줘" }, "general");
     await handle.done;
     expect(getRun(db, handle.runId)).toMatchObject({ kind: "chat", status: "completed" });
     expect(authorizeContext).toHaveBeenCalledOnce();
     expect(decide).not.toHaveBeenCalled();
-    expect(search).not.toHaveBeenCalled();
     expect(events.some((event) => event.type === "text_delta")).toBe(true);
     expect(loadThread(db, thread.id).messages.at(-1)?.content).toContain("유동부채");
     expect(transitions(db, handle.runId).map((transition) => transition.decision.action)).toEqual(["ANSWER"]);
@@ -131,7 +121,7 @@ describe("chat workflow", () => {
         return answer;
       },
       answer: (input) => { expect(input.context).toContain("private-product-result"); return "private-final-answer"; },
-    }, [], { ...DEFAULT_POLICY_PROFILE, strategy: "always-search" }, undefined, undefined, registry)
+    }, [], { ...DEFAULT_POLICY_PROFILE, strategy: "always-search" }, null, undefined, registry)
       .startRun({ workspaceId: workspace.id, threadId: thread.id, text: "Find product pricing" });
     await handle.done;
     expect(getRun(db, handle.runId).status).toBe("completed");
@@ -212,37 +202,34 @@ describe("chat workflow", () => {
     expect(() => deleteThread(db, thread.id)).not.toThrow();
   });
 
-  it("searches MARU storages with local folders by default and cites both", async () => {
+  it("searches MARU storages by default and cites the excerpt", async () => {
     const thread = createThread(db, workspace.id);
     const document = { refId: "maru-leave", provider: "maru" as const, storageId: "storage-a", storageName: "인사팀", path: "규정/휴가.hwp" };
     const scopes: string[][] = [];
     const handle = new ChatWorkflow({
       db,
-      model: createFixtureClient({ decide: [search("연차 정산"), answer], answer: "연차는 수당으로 정산합니다 [[e1]] [[e2]]" }),
-      tools: { ...tomatoTools(tomato, { mode: "hybrid", topK: 1 }), maru: {
+      model: createFixtureClient({ decide: [search("연차 정산"), answer], answer: "연차는 수당으로 정산합니다 [[e1]]" }),
+      tools: { maru: {
         call: async () => { throw new Error("chat search must not call find_storage directly"); },
         readDocument: async () => { throw new Error("must not download"); },
         searchExcerpts: async (_question, storageIds) => { scopes.push(storageIds); return [{ document, text: "MARU 연차 규정: 미사용 연차는 수당으로 정산한다." }]; },
       } },
-      profiles: { retrieval: PIPELINE_PROFILE, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
-      activeCollections: () => ["work"],
+      profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
       excludedMaruStorages: () => ["storage-off"],
     }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "연차 정산 방법" });
     await handle.done;
     expect(scopes).toEqual([["storage-off"]]);
     expect(getRun(db, handle.runId).status).toBe("completed");
     const paths = (db.prepare("SELECT path FROM citations WHERE run_id = ? ORDER BY evidence_id").all(handle.runId) as Array<{ path: string }>).map((row) => row.path);
-    expect(paths).toHaveLength(2);
-    expect(paths).toContain("maru:maru-leave");
-    expect(loadThread(db, thread.id).messages.at(-1)?.citations).toHaveLength(2);
+    expect(paths).toEqual(["maru:maru-leave"]);
+    expect(loadThread(db, thread.id).messages.at(-1)?.citations).toHaveLength(1);
   });
 
-  it("keeps MARU storages on until turned off without affecting local folder defaults", () => {
+  it("keeps MARU storages on until turned off", () => {
     expect(excludedMaruStorages(db, workspace.id)).toEqual([]);
     setCollectionActive(db, workspace.id, "maru:storage-x", true);
     setCollectionActive(db, workspace.id, "maru:storage-y", false);
     expect(excludedMaruStorages(db, workspace.id)).toEqual(["storage-y"]);
-    expect(inactiveCollections(db, workspace.id).has("work")).toBe(false);
     setCollectionActive(db, workspace.id, "maru:storage-y", true);
     expect(excludedMaruStorages(db, workspace.id)).toEqual([]);
   });
@@ -257,18 +244,17 @@ describe("chat workflow", () => {
     const handle = new ChatWorkflow({
       db,
       model: createFixtureClient({ decide: [search("연차 정산"), answer], answer: "연차는 수당으로 정산합니다 [[e1]]" }),
-      tools: { ...tomatoTools(tomato, { mode: "hybrid", topK: 1 }), maru: {
+      tools: { maru: {
         call: async () => ({ summary: "", documents: [] }),
         readDocument: async () => { throw new Error("must not download"); },
         searchExcerpts: async (_question, storageIds) => { scopes.push(storageIds); throw new AgentError("TOOL_UNAVAILABLE", "MARU down"); },
       } },
-      profiles: { retrieval: PIPELINE_PROFILE, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
-      activeCollections: () => ["work"],
+      profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
       excludedMaruStorages: () => [...excluded],
     }).startRun({ workspaceId: workspace.id, threadId: thread.id, text });
     await handle.done;
     expect(scopes).toEqual(expected);
-    // A MARU failure leaves local evidence usable.
+    // A shared-storage failure is reported as a tool error; the scripted answer still settles the run.
     expect(getRun(db, handle.runId).status).toBe("completed");
   });
 
@@ -282,7 +268,7 @@ describe("chat workflow", () => {
     const page = loadThread(db, thread.id);
     expect(page.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
     expect(page.messages[1].content).toBe("미사용 연차는 수당으로 정산합니다 [[e1]].");
-    expect(page.messages[1].citations).toMatchObject([{ evidenceId: "e1", title: "인사 규정" }]);
+    expect(page.messages[1].citations).toMatchObject([{ evidenceId: "e1", title: "인사 규정.md" }]);
     const trajectory = transitions(db, handle.runId);
     expect(trajectory.map((transition) => transition.decision.action)).toEqual(["SEARCH", "ANSWER"]);
     expect(trajectory[1].state.evidence[0].evidenceId).toBe("e1");
@@ -331,34 +317,35 @@ describe("chat workflow", () => {
     expect(getRun(db, handle.runId).status).toBe("abstained");
   });
 
-  it("runs the fixed policy with the same model client reserved for answer generation", async () => {
+  it("uses the model client reserved for policy and answers when a tool catalog is configured", async () => {
     const thread = createThread(db, workspace.id);
     const calls: string[] = [];
     const profile: PolicyProfile = { ...DEFAULT_POLICY_PROFILE, strategy: "always-search", allowedActions: ["SEARCH", "ANSWER", "STOP"] };
-    const handle = harness({ decide: () => { throw new Error("fixed policy must not call the model"); }, answer: "정산합니다 [[e1]]", onCall: (call) => calls.push(call.purpose) }, [], profile)
+    const handle = harness({ decide: [search("연차 정산"), answer], answer: "정산합니다 [[e1]]", onCall: (call) => calls.push(call.purpose) }, [], profile)
       .startRun({ workspaceId: workspace.id, threadId: thread.id, text: "연차 정산" });
     await handle.done;
 
     expect(getRun(db, handle.runId).status).toBe("completed");
     expect(transitions(db, handle.runId).map((transition) => transition.decision.action)).toEqual(["SEARCH", "ANSWER"]);
-    expect(calls).toEqual(["answer"]);
+    // A shared-storage catalog makes even a fixed strategy ask the model, so the tool choice is explicit.
+    expect(calls).toEqual(["policy", "policy", "answer"]);
   });
 
-  it("gated policy searches without the model and asks it only when the evidence gate does not pass", async () => {
+  it("gated policy keeps its evidence gate and asks the model when a tool catalog is configured", async () => {
     const thread = createThread(db, workspace.id);
     const calls: string[] = [];
     const profile: PolicyProfile = { ...DEFAULT_POLICY_PROFILE, strategy: "gated" };
-    const handle = harness({ decide: [answer], answer: "정산합니다 [[e1]]", onCall: (call) => calls.push(call.purpose) }, [], profile)
+    const handle = harness({ decide: [search("연차 정산"), answer], answer: "정산합니다 [[e1]]", onCall: (call) => calls.push(call.purpose) }, [], profile)
       .startRun({ workspaceId: workspace.id, threadId: thread.id, text: "연차 정산" });
     await handle.done;
 
     expect(getRun(db, handle.runId).status).toBe("completed");
     expect(transitions(db, handle.runId).map((transition) => transition.decision.action)).toEqual(["SEARCH", "ANSWER"]);
-    expect(calls).toEqual(["policy", "answer"]); // one keyword hit is below the gate, so the model decides step 2
+    expect(calls).toEqual(["policy", "policy", "answer"]);
 
-    const strong: PolicyState = { ...transitions(db, handle.runId)[1].state, lastObservation: { kind: "search", resultIds: ["e1"], effectiveMode: "hybrid", latencyMs: 1 }, signals: { evidenceCount: 3, uniqueSourceCount: 1, topEvidenceScore: 2 / 61 } };
+    const strong: PolicyState = { ...transitions(db, handle.runId)[1].state, lastObservation: { kind: "search", resultIds: ["e1"], effectiveMode: "keyword", latencyMs: 1 }, signals: { evidenceCount: 3, uniqueSourceCount: 1, topEvidenceScore: 0 } };
     expect(gatedDecision(strong, "gated-1")?.action).toBe("ANSWER");
-    expect(gatedDecision({ ...strong, signals: { evidenceCount: 3, uniqueSourceCount: 1, topEvidenceScore: 1 / 61 } }, "gated-1")).toBeUndefined();
+    expect(gatedDecision({ ...strong, signals: { evidenceCount: 2, uniqueSourceCount: 1, topEvidenceScore: 0 } }, "gated-1")).toBeUndefined();
   });
 
   it("answers a bare greeting without searching or a policy call", async () => {
@@ -401,7 +388,7 @@ describe("chat workflow", () => {
     expect(transitions(db, handle.runId)[0].observation).toMatchObject({ kind: "external", tool: "browse_storage" });
   });
 
-  it("renews and indexes a selected MARU document before answering from its body", async () => {
+  it("reads a selected MARU document before answering from its body", async () => {
     const thread = createThread(db, workspace.id);
     const document = { refId: "abc123", provider: "maru" as const, storageId: "s1", storageName: "공유 문서", path: "handbook.md" };
     const find: PolicyDecision = {
@@ -416,7 +403,6 @@ describe("chat workflow", () => {
       reasonCode: "MISSING_EVIDENCE",
       search: { tool: "read_external_document", ref_id: document.refId, query: "미사용 연차 정산" },
     };
-    const imported = (await tomato.listSources(["work"]))[0];
     const handle = harness({
       decide: [find, read, answer],
       answer: "문서 본문에 따르면 미사용 연차는 수당으로 정산합니다 [[e1]].",
@@ -424,7 +410,7 @@ describe("chat workflow", () => {
       call: async () => ({ summary: JSON.stringify({ results: [{ ref_id: document.refId, path: document.path }] }), documents: [document] }),
       readDocument: async (selected) => {
         expect(selected).toEqual(document);
-        return imported;
+        return { document: selected, text: "미사용 연차는 수당으로 정산한다." };
       },
     }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "MARU handbook 문서 본문에서 연차 정산을 확인해줘" });
     await handle.done;
@@ -433,7 +419,7 @@ describe("chat workflow", () => {
     const trajectory = transitions(db, handle.runId);
     expect(trajectory.map((transition) => transition.decision.action)).toEqual(["SEARCH", "SEARCH", "ANSWER"]);
     expect(trajectory[1].observation).toMatchObject({ kind: "search", resultIds: ["e1"] });
-    expect(trajectory[2].state.evidence[0]).toMatchObject({ title: "인사 규정" });
+    expect(trajectory[2].state.evidence[0]).toMatchObject({ title: "handbook.md" });
   });
 
   it("does not exceed the model-call budget for answer generation", async () => {
@@ -509,9 +495,9 @@ describe("chat workflow", () => {
 it("yields a validated handoff from general chat without streaming an unsupported answer", async () => {
   const events: AgentStreamEvent[] = [];
   const model = createFixtureClient({ decide: [{ ...base, action: "HANDOFF", reasonCode: "MISSING_EVIDENCE", handoff: { workflow: "rag", reason: "Company evidence is required" } }], answer: "must not stream" });
-  const agent = new ChatWorkflow({ db, model, tools: tomatoTools(tomato, { mode: "hybrid", topK: 8 }),
+  const agent = new ChatWorkflow({ db, model, tools: { maru: maruFixture() },
     workflows: () => [{ id: "chat", description: "general" }, { id: "rag", description: "evidence" }],
-    profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, activeCollections: () => [], emit: (event) => events.push(event),
+    profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, emit: (event) => events.push(event),
   });
   const handle = agent.startRun({ workspaceId: workspace.id, threadId: createThread(db, workspace.id).id, text: "우리 회사의 연차 규정을 확인해줘" }, "general");
   await expect(handle.done).rejects.toBeInstanceOf(WorkflowHandoff);
@@ -526,9 +512,9 @@ it("corrects chat to RAG through the real executors with one run, one user messa
     { ...base, action: "HANDOFF", reasonCode: "MISSING_EVIDENCE", handoff: { workflow: "rag", reason: "Need company policy" } },
     search("연차 정산"), answer,
   ], answer: "미사용 연차는 수당으로 정산합니다 [[e1]]." });
-  const chat = new ChatWorkflow({ db, model, tools: tomatoTools(tomato, { mode: "hybrid", topK: 8 }),
+  const chat = new ChatWorkflow({ db, model, tools: { maru: maruFixture() },
     workflows: () => agent.routes(),
-    profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, activeCollections: () => ["work"], emit: (event) => agent.forward(event),
+    profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, emit: (event) => agent.forward(event),
   });
   const agent: Harness = new Harness({ db, routingSettings: () => ({ baseURL: "https://test.invalid", modelAlias: "clef" }), route: async () => "chat", emit: (event) => events.push(event),
     workflows: [

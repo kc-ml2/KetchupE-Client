@@ -23,14 +23,12 @@ function setup(openRun: Awaited<ReturnType<KetchupEAgentAPI["openRun"]>> = null)
     getWorkspace: vi.fn().mockResolvedValue({ memoryEnabled: true }),
     getModelSettings: vi.fn().mockResolvedValue({ configurable: false }),
     listThreads: vi.fn().mockResolvedValue([]),
-    listCollections: vi.fn().mockResolvedValue([]),
     listMemories: vi.fn().mockResolvedValue([]),
     listBusinessArtifacts: vi.fn().mockResolvedValue([]),
     onAgentEvent: vi.fn((listener: (event: AgentStreamEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
-    onCollectionsChanged: vi.fn(() => () => undefined),
     openRun: vi.fn().mockResolvedValue(openRun),
     loadCanvas: vi.fn().mockResolvedValue({ canvas: null, interrupt: { type: "awaiting_anchor_choice", candidates: [] } }),
     switchWorkflow: vi.fn().mockResolvedValue(undefined),

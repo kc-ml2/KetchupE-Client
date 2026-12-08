@@ -57,23 +57,6 @@ export type FolderLocation = { kind: "local" | "maru"; id: string; path: string 
 
 export type MaruStorageSummary = { storageId: string; name: string; active: boolean };
 
-export type CollectionSummary = {
-  name: string;
-  path: string;
-  active: boolean;
-  sources: number;
-  chunks: number;
-  embedded: number;
-  syncing: boolean;
-  analysisStatus?: "pending" | "analyzing" | "idle";
-  retryingFile?: string;
-  lastError?: string;
-  syncCounts?: { succeeded: number; failed: number };
-  failedFiles?: Array<{ path: string; error: string }>;
-};
-
-export type SyncSummary = { scanned: number; updated: number; removed: number; failed: number };
-
 export type MemoryKind = "preference" | "fact" | "task";
 export type MemoryStatus = "pending" | "confirmed";
 export type Memory = {
@@ -129,19 +112,8 @@ export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
   recordInteraction(runId: string, kind: InteractionKind): Promise<void>;
   openCitation(runId: string, evidenceId: string): Promise<void>;
 
-  browseFolder(location: FolderLocation): Promise<FolderListing>;
-  revealFolderFile(location: FolderLocation): Promise<void>;
-  openLocalFolderFile(location: FolderLocation): Promise<void>;
-  retryFolderFile(location: FolderLocation): Promise<void>;
-  addCollection(): Promise<CollectionSummary | null>;
-  removeCollection(name: string): Promise<void>;
-  syncCollection(name: string): Promise<SyncSummary>;
-  listCollections(workspaceId: string): Promise<CollectionSummary[]>;
-  setCollectionActive(workspaceId: string, name: string, active: boolean): Promise<void>;
   listMaruStorages(workspaceId: string): Promise<MaruStorageSummary[]>;
   setMaruStorageActive(workspaceId: string, storageId: string, active: boolean): Promise<void>;
-  onCollectionsChanged(listener: () => void): () => void;
-
   listMemories(workspaceId: string): Promise<Memory[]>;
   addMemory(workspaceId: string, input: MemoryInput): Promise<void>;
   updateMemory(id: string, input: MemoryInput): Promise<void>;
@@ -158,7 +130,6 @@ export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
   canvasEdit(runId: string, op: CanvasEditOp, displayText?: string): Promise<void>;
   canvasAnchorChoice(runId: string, choice: AnchorChoiceResumeContent): Promise<void>;
   /** 참고할 계약서 파일을 골라 올린다. 취소하면 false. */
-  canvasUploadReference(runId: string): Promise<boolean>;
   loadCanvas(runId: string): Promise<{ canvas: ContractCanvas | null; interrupt: CanvasInterrupt | null }>;
   openCanvasSource(canvasId: string, documentId: string): Promise<void>;
 

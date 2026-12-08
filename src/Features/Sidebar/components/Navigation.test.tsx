@@ -16,7 +16,7 @@ it("홈만 지연 호버로 표시하고 메인 탭은 변경하지 않는다", 
   expect(screen.getByText("대화 목록")).toBeInTheDocument();
   expect(onChange).not.toHaveBeenCalled();
   expect(screen.queryByRole("tab", { name: "설정" })).toBeNull();
-  for (const name of ["업무", "문서"]) {
+  for (const name of ["업무"]) {
     fireEvent.mouseEnter(screen.getByRole("tab", { name }));
     act(() => vi.advanceTimersByTime(200));
     expect(screen.queryByText("대화 목록")).toBeNull();

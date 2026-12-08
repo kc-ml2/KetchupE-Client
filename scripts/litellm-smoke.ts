@@ -20,7 +20,6 @@ const state: PolicyState = {
   step: 1,
   userGoal: "퇴직 전 미사용 연차는 어떻게 정산하나?",
   selectedMemories: [],
-  activeCollections: ["work"],
   recentMessages: [],
   evidence: [],
   previousDecisions: [],

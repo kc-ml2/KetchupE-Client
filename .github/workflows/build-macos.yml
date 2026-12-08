@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Contract, Tomato keyword, and fixture harness tests
+      - name: Contract and fixture harness tests
         run: npm run test:electron
 
       - name: Install Developer ID certificate

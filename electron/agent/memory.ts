@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Memory, MemoryInput, MemoryKind } from "../../src/app-types/Agent.types.ts";
-import { normalizeCjkForFts } from "../tomato/text.ts";
+import { normalizeCjkForFts } from "./text.ts";
 
 export const MEMORY_MAX_CHARS = 500;
 const MEMORY_KINDS = new Set<MemoryKind>(["preference", "fact", "task"]);

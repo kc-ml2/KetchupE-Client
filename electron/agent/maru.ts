@@ -3,8 +3,6 @@ import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { z } from "zod";
-import type { IngestedSource } from "../tomato/tomato.ts";
-import type { TomatoClient } from "../tomato/tomatoClient.ts";
 import { AgentError, type ExternalDocumentRef } from "./contracts.ts";
 import { McpConnection, sanitizeMcpResult as sanitizeMaruResult } from "./mcp.ts";
 export { sanitizeMcpResult as sanitizeMaruResult } from "./mcp.ts";
@@ -71,9 +69,7 @@ export class MaruClient {
     token: string,
     appVersion: string,
     private readonly cacheDirectory: string,
-    private readonly tomato: TomatoClient,
     private readonly endpoint = DEFAULT_MARU_ENDPOINT,
-    private readonly onRead?: (document: ExternalDocumentRef, localPath: string) => void,
   ) {
     this.connection = new McpConnection({
       id: "maru",
@@ -171,17 +167,28 @@ export class MaruClient {
     return [...found.values()].slice(0, maxResults);
   }
 
-  async readDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<IngestedSource> {
+  /** Full text MARU extracted for one stored document; the only citable body available without a local index. */
+  async readDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<{ document: ExternalDocumentRef; text: string }> {
+    const payload = await this.callPayload("find_storage", { storage_id: document.storageId, file_path: document.path, include_content: true }, signal);
+    const parsed = findResultSchema.safeParse(payload);
+    if (!parsed.success) throw new AgentError("TOOL_UNAVAILABLE", "MARU returned an invalid file lookup result");
+    const file = parsed.data.results.find((item) => item.storage_id === document.storageId && item.path === document.path);
+    if (!file) throw new AgentError("TOOL_UNAVAILABLE", "MARU 문서 접근 권한을 확인하지 못했습니다.");
+    if (file.content?.status !== "complete" || !file.content.text) {
+      throw new AgentError("TOOL_UNAVAILABLE", "MARU가 문서 본문을 반환하지 않았습니다.");
+    }
+    signal.throwIfAborted();
+    return { document: toDocumentRef(file), text: file.content.text };
+  }
+
+  /** Downloads one stored document into the local cache so the person can open it. */
+  async downloadDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<string> {
     const file = await this.authorizeDocument(document, signal);
-    if (!file.download?.url || file.download.status !== "ready") {
+    if (file.type !== "file" || !file.download?.url || file.download.status !== "ready") {
       throw new AgentError("TOOL_UNAVAILABLE", "MARU did not return a downloadable file");
     }
-    const localPath = await this.download(file, document.refId, signal);
     signal.throwIfAborted();
-    this.onRead?.(document, localPath);
-    const collection = `maru_${document.refId}`;
-    const relativePath = `${document.storageName ?? document.storageId}/${document.path}`.replaceAll("\\", "/").replace(/^\/+/, "");
-    return this.tomato.ingestFile(localPath, collection, relativePath);
+    return this.download(file, document.refId, signal);
   }
 
   async authorizeDocument(document: Pick<ExternalDocumentRef, "storageId" | "path">, signal: AbortSignal): Promise<MaruResult> {

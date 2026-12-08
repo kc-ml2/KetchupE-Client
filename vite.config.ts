@@ -26,20 +26,7 @@ export default defineConfig(({ mode }) => {
           build: {
             outDir: "dist-electron",
             rollupOptions: {
-              external: ["electron", "electron-updater", "node:sqlite", "kordoc", "@huggingface/transformers", "exceljs", "sharp", "@hyzyla/pdfium", "jszip", "@xmldom/xmldom", "pptxgenjs"],
-            },
-          },
-        },
-      },
-      {
-        // Tomato utility process: parse/OCR/embedding/search off the main event loop
-        entry: "electron/workers/tomato.worker.ts",
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: {
-              external: ["electron", "node:sqlite", "kordoc", "@huggingface/transformers"],
-              output: { format: "es" },
+              external: ["electron", "electron-updater", "node:sqlite", "exceljs", "sharp", "@hyzyla/pdfium", "jszip", "@xmldom/xmldom", "pptxgenjs"],
             },
           },
         },

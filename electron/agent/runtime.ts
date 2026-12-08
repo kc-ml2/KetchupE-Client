@@ -12,16 +12,11 @@ import { createHash } from "node:crypto";
 import type { AccountCredentials } from "../auth/storage.ts";
 import { accountId } from "../auth/storage.ts";
 import { assertPublicSources } from "../auth/sourcePaths.ts";
-import { basename, dirname, relative, sep } from "node:path";
-import { isHiddenCollection } from "../tomato/filePolicy.ts";
 import { WorkSourcesFlow, WORK_SOURCES_ROUTE } from "./workSourcesFlow.ts";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentStreamEvent, CollectionSummary, MaruStorageSummary } from "../../src/app-types/Agent.types.ts";
-import { CollectionWatchers } from "../collectionWatchers.ts";
+import type { AgentStreamEvent, MaruStorageSummary } from "../../src/app-types/Agent.types.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
-import { PIPELINE_PROFILE, type Collection } from "../tomato/tomato.ts";
-import { TomatoClient } from "../tomato/tomatoClient.ts";
 import type { WorkflowStartInput } from "./workflows.ts";
 import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
@@ -29,7 +24,6 @@ import { CanvasFlow } from "./canvas/flow.ts";
 import { decideChoice } from "./decision.ts";
 import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
-import { tomatoTools } from "./tools.ts";
 import { settingsBackedModelClient } from "./liveModelClient.ts";
 import { configuredModel, modelConfig } from "./modelConfig.ts";
 import { listModels } from "./modelClient.ts";
@@ -38,19 +32,18 @@ import { accountModelSettings, loadTelemetrySettings, type ModelSettings } from 
 import { interactionScore, LangfuseExporter, loadInstallId } from "./telemetry.ts";
 import type { InteractionKind } from "../../src/app-types/Agent.types.ts";
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
-import { excludedMaruStorages, ensureWorkspace, inactiveCollections, getRunAction } from "./store.ts";
+import { excludedMaruStorages, ensureWorkspace, getRunAction } from "./store.ts";
 import { MaruClient } from "./maru.ts";
 import { MaruAccess } from "./maruAccess.ts";
 import { DEFAULT_TROLLEY_ENDPOINT, TrolleyClient } from "./trolley.ts";
 import { McpConnection, type McpServerConfig } from "./mcp.ts";
 import { ToolRegistry } from "./toolRegistry.ts";
 
-export const DEFAULT_RETRIEVAL = { mode: "hybrid", topK: 8 } as const;
+/** Stored with every run so a retrieval profile change is visible in the trace. */
+const RETRIEVAL_PROFILE = { source: "maru-excerpts" } as const;
 
 export type AgentRuntime = {
   db: DatabaseSync;
-  tomato: TomatoClient;
-  watchers: CollectionWatchers;
   canvas: CanvasFlow;
   workSourcesFlow: WorkSourcesFlow;
   businessFlow: BusinessFlow;
@@ -59,9 +52,6 @@ export type AgentRuntime = {
   resumeRun: (runId: string, text: string, files?: WorkFile[]) => void;
   cancelRun: (runId: string) => Promise<void>;
   harness: Harness;
-  collections: () => Collection[];
-  refreshCollections: () => Promise<Collection[]>;
-  collectionSummaries: (workspaceId: string) => Promise<CollectionSummary[]>;
   /** MARU storages the account can read, with this workspace's on/off state (default on). */
   maruStorages: (workspaceId: string) => Promise<MaruStorageSummary[]>;
   downloadMaruFile: (storageId: string, path: string) => Promise<string>;
@@ -84,10 +74,10 @@ export type RuntimeOptions = {
   account: AccountCredentials;
   privateRoot: string;
   userData: string;
-  workerPath: string;
+  /** Directory holding the built utility-process entry points (excel/business/workbook workers). */
+  workerDir: string;
   appVersion: string;
   emitAgentEvent: (event: AgentStreamEvent) => void;
-  emitCollectionsChanged: () => void;
   /** Account-scoped connections supplied by the application; every allowed tool must be reviewed as read-only. */
   readOnlyMcpServers?: Array<McpServerConfig & { allowedTools: readonly string[] }>;
 };
@@ -97,7 +87,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const decision = accountModelSettings(options.account.keys, "decision");
   const db = openAgentDb(join(options.userData, "agent.sqlite"));
   ensureWorkspace(db);
-  const tomato = new TomatoClient(options.workerPath, join(options.userData, "tomato"));
   const lifetime = new AbortController();
   let stopped = false;
   let draining: Promise<unknown> | undefined;
@@ -107,28 +96,9 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const variant = assignVariant(installId, telemetrySettings.variant);
   const policyProfile = POLICY_VARIANTS[variant];
   const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, accountId: accountId(options.account.email), appVersion: options.appVersion, os: process.platform });
-  let collections: Collection[] = [];
   const resolvedModelAlias = async () => current.modelAlias;
 
-  // Content fingerprint per collection: lets the external benchmark match a trajectory to a corpus it also holds.
-  const corpusFingerprints: Record<string, string> = {};
-  const refreshFingerprint = async (name: string) => {
-    try {
-      corpusFingerprints[name] = await tomato.collectionFingerprint(name);
-    } catch (error) {
-      console.warn(`[agent] corpus fingerprint failed for ${name}:`, error);
-    }
-  };
-  const watchers = new CollectionWatchers(tomato, () => options.emitCollectionsChanged(), (result) => {
-    if (stopped) return;
-    telemetry.indexSync(result);
-    void refreshFingerprint(result.collection);
-  });
   const harnessModel = settingsBackedModelClient(() => current, resolvedModelAlias, async () => configuredModel(modelConfig, "generation", "document"));
-  const activeCollections = (workspaceId: string) => {
-    const inactive = inactiveCollections(db, workspaceId);
-    return collections.map((collection) => collection.name).filter((name) => !isHiddenCollection(name) && !inactive.has(name));
-  };
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
   const maruToken = options.account.keys.maru.api_key;
   const trolleyKey = process.env.TROLLEY_API_KEY?.trim();
@@ -141,14 +111,9 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     maruToken,
     options.appVersion,
     join(options.userData, "mcp-cache", "maru"),
-    tomato,
     new URL(options.account.keys.maru.base_url),
-    (document, localPath) => {
-      lifetime.signal.throwIfAborted();
-      db.prepare("UPDATE maru_documents SET local_path = ? WHERE ref_id = ?").run(localPath, document.refId);
-    },
   );
-  const maruAccess = new MaruAccess(db, maru, join(options.userData, "mcp-cache", "maru"));
+  const maruAccess = new MaruAccess(db, maru);
   const accessSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);
   const authorizeThread = (threadId: string) => maruAccess.authorizeThread(threadId, accessSignal());
   const toolRegistry = new ToolRegistry();
@@ -164,58 +129,40 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     toolRegistry,
     toolsReady,
     tools: {
-      ...tomatoTools(tomato, DEFAULT_RETRIEVAL),
       ...(maru ? { maru } : {}),
       ...(trolley ? { trolley } : {}),
     },
     profiles: {
-      retrieval: { ...PIPELINE_PROFILE, ...DEFAULT_RETRIEVAL },
+      retrieval: RETRIEVAL_PROFILE,
       policy: { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" },
       answer: { modelAlias: current.modelAlias || "gateway-default", promptVersion: ANSWER_PROMPT_VERSION },
     },
-    activeCollections,
     excludedMaruStorages: (workspaceId) => excludedMaruStorages(db, workspaceId),
     authorizeContext: (threadId, signal) => maruAccess.authorizeThread(threadId, AbortSignal.any([signal, accessSignal()])),
     onExternalDocuments: (threadId, documents) => maruAccess.record(threadId, documents),
     emit,
-    runMetadata: () => ({ variant, appVersion: options.appVersion, installId, corpusFingerprints: { ...corpusFingerprints } }),
+    runMetadata: () => ({ variant, appVersion: options.appVersion, installId }),
   });
   telemetry.appSession(variant);
 
   const canvas = new CanvasFlow({
     db,
     model: harnessModel,
-    retrieval: {
-      search: (query, names, limit) => tomato.search(query, { collections: names, mode: DEFAULT_RETRIEVAL.mode, limit }),
-      getChunks: (ids) => tomato.getChunks(ids),
-      listSources: (names) => tomato.listSources(names),
-      getSourceChunks: (sourceId) => tomato.getSourceChunks(sourceId),
-    },
     profile: { ...policyProfile, modelAlias: configuredModel(modelConfig, "generation", "document") },
-    activeCollections,
     emit,
     // Earlier documents stored in MARU are offered as references; the thread is granted access to what it reads.
     external: {
       find: ({ workspaceId, queries }, signal) => maru.findFiles(queries, excludedMaruStorages(db, workspaceId), AbortSignal.any([signal, accessSignal()])),
       load: async (threadId, document, signal) => {
         maruAccess.record(threadId, [document]);
-        return maru.readDocument(document, signal);
+        return (await maru.readDocument(document, signal)).text;
       },
     },
     decide: (state, question, signal) => decideChoice(decision, state, "reference", question, signal),
-    // A file uploaded as a reference is indexed on its own, hidden from the person's collections.
-    uploads: {
-      ingest: async (path, signal) => {
-        signal.throwIfAborted();
-        await assertPublicSources(options.privateRoot, [path]);
-        const source = await tomato.ingestFile(path, `upload_${createHash("sha256").update(path).digest("hex").slice(0, 16)}`, basename(path));
-        return { sourceId: source.sourceId, relativePath: source.relativePath };
-      },
-    },
   });
 
   const workSourcesFlow = new WorkSourcesFlow(db, emit);
-  const excelWorkerPath = join(dirname(options.workerPath), "excel.worker.js");
+  const excelWorkerPath = join(options.workerDir, "excel.worker.js");
   const excelJobs = (run: <J extends ExcelJob>(job: J, signal: AbortSignal) => Promise<unknown>): ExcelJobs => ({
     profile: (bytes, signal, query, inspection) => run({ kind: "profile", bytes, query, inspection }, signal) as ReturnType<ExcelJobs["profile"]>,
     analyze: (files, plan, signal) => run({ kind: "analyze", files, plan }, signal) as ReturnType<ExcelJobs["analyze"]>,
@@ -230,8 +177,8 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     png: captureChartPng,
     revise: (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "excel", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" }, signal),
   });
-  const businessFlow = new BusinessFlow(db, [...businessTools.map((tool) => ({ ...tool, execute: ({ signal, values, files, checkpoint }: Parameters<typeof tool.execute>[0]) => executeBusinessJob(join(dirname(options.workerPath), "business.worker.js"), { toolId: tool.id, version: tool.version, input: { values, files, checkpoint } }, signal) })), excelTool], join(options.userData, "business-output"), emit, async (bytes, sheet) => {
-    await readWorkbookJob(join(dirname(options.workerPath), "workbook.worker.js"), { bytes: Buffer.from(bytes), fingerprint: createHash("sha256").update(bytes).digest("hex"), action: sheet ? { kind: "validate", sheet } : { kind: "inspect" } });
+  const businessFlow = new BusinessFlow(db, [...businessTools.map((tool) => ({ ...tool, execute: ({ signal, values, files, checkpoint }: Parameters<typeof tool.execute>[0]) => executeBusinessJob(join(options.workerDir, "business.worker.js"), { toolId: tool.id, version: tool.version, input: { values, files, checkpoint } }, signal) })), excelTool], join(options.userData, "business-output"), emit, async (bytes, sheet) => {
+    await readWorkbookJob(join(options.workerDir, "workbook.worker.js"), { bytes: Buffer.from(bytes), fingerprint: createHash("sha256").update(bytes).digest("hex"), action: sheet ? { kind: "validate", sheet } : { kind: "inspect" } });
   }, undefined, (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "business", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" }, signal));
   const harness: Harness = new Harness({ db, workflows: [
     {
@@ -273,34 +220,15 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     onSettled: (runId) => telemetry.exportRun(db, runId),
   });
 
-  const refreshCollections = async () => {
-    collections = (await tomato.call("listCollections", [])).filter((collection) => !isHiddenCollection(collection.name));
-    const names = new Set(collections.map((collection) => collection.name));
-    for (const name of Object.keys(corpusFingerprints)) if (!names.has(name)) delete corpusFingerprints[name];
-    await Promise.all(collections.filter((collection) => !corpusFingerprints[collection.name]).map((collection) => refreshFingerprint(collection.name)));
-    return collections;
-  };
-
-  void refreshCollections()
-    .then((list) => {
-      if (stopped) return;
-      watchers.start(list);
-      for (const collection of list) watchers.requestSync(collection.name);
-    })
-    .catch(() => { if (!stopped) console.warn("[agent] tomato unavailable at startup"); });
-
   const quiesce = () => {
     if (stopped) return;
     stopped = true;
     lifetime.abort();
-    watchers.stop();
-    draining = harness.stop().then(() => Promise.allSettled([tomato.stop(), chat.stop(), canvas.stop(), businessFlow.stop()]));
+    draining = harness.stop().then(() => Promise.allSettled([chat.stop(), canvas.stop(), businessFlow.stop()]));
   };
 
   return {
     db,
-    tomato,
-    watchers,
     canvas,
     workSourcesFlow,
     businessFlow,
@@ -308,8 +236,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     startMessage: async (input) => harness.start(input),
     resumeRun: (runId, text, files) => { harness.resume(runId, text, files); },
     cancelRun: (runId) => harness.cancel(runId),
-    collections: () => collections,
-    refreshCollections,
     settings: () => current,
     listModels: () => (current.apiKey ? listModels(current.baseURL, current.apiKey) : Promise.resolve([])),
     resolvedModelAlias,
@@ -317,27 +243,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     variant,
     variants: Object.keys(POLICY_VARIANTS),
     recordInteractionScore: (runId, kind) => telemetry.score(interactionScore(runId, kind)),
-    async collectionSummaries(workspaceId) {
-      const inactive = inactiveCollections(db, workspaceId);
-      const status = await tomato.call("status", []);
-      return status.filter((item) => !isHiddenCollection(item.name)).map((item) => {
-        const state = watchers.state(item.name);
-        return {
-          name: item.name,
-          path: item.path,
-          active: !inactive.has(item.name),
-          sources: item.sources,
-          chunks: item.chunks,
-          embedded: item.embedded,
-          syncing: state?.syncing ?? false,
-          analysisStatus: state?.syncing || state?.embedding ? "analyzing" : state?.pending ? "pending" : "idle",
-          retryingFile: state?.retryingFile,
-          lastError: state?.lastError,
-          syncCounts: state?.lastReport ? { succeeded: Math.max(0, state.lastReport.scanned - state.lastReport.failed.length), failed: state.lastReport.failed.length } : undefined,
-          failedFiles: state?.lastReport?.failed.map((failure) => ({ path: relative(item.path, failure.path).split(sep).join("/"), error: failure.error })) ?? [],
-        };
-      });
-    },
     downloadMaruFile: (storageId, path) => maru.downloadFolderFile(storageId, path, accessSignal()),
     browseMaruFolder: (storageId, path) => maru.browseFolder(storageId, path, accessSignal()),
     async maruStorages(workspaceId) {

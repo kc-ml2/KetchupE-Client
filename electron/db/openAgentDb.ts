@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { normalizeCjkForFts } from "../tomato/text.ts";
+import { normalizeCjkForFts } from "../agent/text.ts";
 import { AGENT_SCHEMA } from "./schema.ts";
 
 function migrateWorkspaceInstructions(db: DatabaseSync): void {

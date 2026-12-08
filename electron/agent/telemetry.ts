@@ -2,10 +2,9 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, cpus, totalmem } from "node:os";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { InteractionKind } from "../../src/app-types/Agent.types.ts";
-import type { EmbeddingReport, UpdateReport } from "../tomato/tomato.ts";
 import type { PolicyTransition, TraceEvent } from "./contracts.ts";
 import type { TelemetrySettings } from "./settings.ts";
 import { readTrace } from "./trace.ts";
@@ -126,10 +125,6 @@ export function buildRunTrace(
   const tokens = modelCalls.reduce((sum, event) => sum + Number(event.payload.promptTokens ?? 0) + Number(event.payload.completionTokens ?? 0), 0);
   const variant = String(started?.payload.variant ?? "");
   const profiles = (started?.payload.profiles ?? {}) as Record<string, string>;
-  const activeCollections = Array.isArray(started?.payload.activeCollections) ? started.payload.activeCollections.map(String).sort() : [];
-  const corpusSnapshotId = hmac(options.identityKey, JSON.stringify({ activeCollections, retrievalProfile: profiles.retrieval ?? "" }));
-  const fingerprintMap = (started?.payload.corpusFingerprints ?? {}) as Record<string, unknown>;
-  const corpusFingerprints = activeCollections.map((name) => fingerprintMap[name]).filter((value): value is string => typeof value === "string" && value.length > 0).sort();
   const evidenceById = new Map(transitions.flatMap((event) => (event.payload.transition as PolicyTransition).state.evidence).map((item) => [item.evidenceId, item]));
   const terminal = run.status !== "running" && run.status !== "waiting_user";
   const tags = [variant || "unassigned", run.status].filter(Boolean);
@@ -147,7 +142,6 @@ export function buildRunTrace(
     ...attr("langfuse.trace.metadata.policyProfileSha", profiles.policy),
     ...attr("langfuse.trace.metadata.retrievalProfileSha", profiles.retrieval),
     ...attr("langfuse.trace.metadata.answerProfileSha", profiles.answer),
-    ...attr("langfuse.trace.metadata.corpusFingerprints", corpusFingerprints.length ? JSON.stringify(corpusFingerprints) : undefined),
   ];
   const exportLocator = (locator: PolicyTransition["state"]["evidence"][number]["locator"]) => ({
     ...locator,
@@ -175,7 +169,6 @@ export function buildRunTrace(
     userGoal: text(state.userGoal),
     selectedMemories: state.selectedMemories.map((memory) => ({ ...memory, id: id(memory.id), content: text(memory.content) })),
     recentMessages: state.recentMessages.map((message) => ({ ...message, content: text(message.content) })),
-    activeCollections: state.activeCollections.map((name) => text(name)),
     maruAvailable: state.maruAvailable,
     trolleyAvailable: state.trolleyAvailable,
     evidence: exportEvidence(state.evidence),
@@ -226,8 +219,6 @@ export function buildRunTrace(
         ...attr("langfuse.trace.metadata.citationsRepaired", validated ? Boolean(validated.repaired) : undefined),
         ...attr("langfuse.trace.metadata.lastDifficulty", last?.taskDifficulty),
         ...attr("langfuse.trace.metadata.lastPredictedSuccess", last?.predictedSuccess),
-        ...attr("langfuse.trace.metadata.corpusSnapshotId", corpusSnapshotId),
-        ...attr("langfuse.trace.metadata.collectionCount", activeCollections.length),
         ...attr("langfuse.observation.level", failed ? "ERROR" : "DEFAULT"),
         ...attr("langfuse.observation.status_message", failed ? text(`${String(failed.code)}: ${String(failed.message)}`) : undefined),
       ],
@@ -471,89 +462,6 @@ export function interactionScore(runId: string, kind: InteractionKind): Score {
   return { traceId: traceIdFor(runId), parentSpanId: spanIdFor(runId, 0), name: `user/${mapped.name}`, value: mapped.value, dataType: mapped.name === "user_feedback" || mapped.name === "memory_feedback" ? "BOOLEAN" : "NUMERIC", comment: kind };
 }
 
-export type IndexSyncTelemetry = {
-  collection: string;
-  startedAt: string;
-  durationMs: number;
-  report?: UpdateReport;
-  embedding?: EmbeddingReport & { durationMs: number };
-  error?: string;
-};
-
-function buildIndexTrace(
-  idValue: string,
-  input: IndexSyncTelemetry,
-  options: { identityKey: string; contentMode: TelemetrySettings["contentMode"]; environment: string; tenantId: string; resource: Record<string, string> },
-): unknown {
-  const traceId = traceIdFor(idValue);
-  const rootSpanId = spanIdFor(idValue, 0);
-  const text = (value: string) => options.contentMode === "internal_full"
-    ? value
-    : options.contentMode === "redacted_eval"
-      ? redactSensitiveText(value)
-      : hmac(options.identityKey, value);
-  const common = [
-    ...attr("langfuse.trace.name", "index.sync"),
-    ...attr("langfuse.trace.tags", [input.error ? "failed" : "completed", "index.sync"]),
-    ...attr("langfuse.release", options.resource["service.version"]),
-    ...attr("langfuse.environment", options.environment),
-    ...attr("langfuse.trace.metadata.trajectorySchemaVersion", TRAJECTORY_SCHEMA_VERSION),
-    ...attr("langfuse.trace.metadata.contentMode", options.contentMode),
-    ...attr("langfuse.trace.metadata.tenantId", hmac(options.identityKey, options.tenantId)),
-  ];
-  const report = input.report;
-  const output = {
-    scanned: report?.scanned ?? 0,
-    updated: report?.updated ?? 0,
-    unchanged: report?.unchanged ?? 0,
-    removed: report?.removed ?? 0,
-    failed: report?.failed.map((failure) => ({ extension: extname(failure.path).toLowerCase(), error: text(failure.error) })) ?? [],
-    pipelineFingerprint: report?.pipelineFingerprint,
-  };
-  const spans: OtlpSpan[] = [{
-    traceId,
-    spanId: rootSpanId,
-    name: "index.sync",
-    kind: 1,
-    startTimeUnixNano: nanos(input.startedAt),
-    endTimeUnixNano: nanos(input.startedAt, input.durationMs),
-    attributes: [
-      ...attr("langfuse.observation.type", "chain"),
-      ...common,
-      ...attr("langfuse.observation.input", JSON.stringify({ collection: text(input.collection) })),
-      ...attr("langfuse.observation.output", JSON.stringify(output)),
-      ...attr("langfuse.observation.metadata.pipelineProfileSha", report?.pipelineFingerprint),
-      ...attr("langfuse.observation.metadata.scanned", report?.scanned),
-      ...attr("langfuse.observation.metadata.updated", report?.updated),
-      ...attr("langfuse.observation.metadata.failed", report?.failed.length),
-      ...attr("langfuse.observation.level", input.error ? "ERROR" : "DEFAULT"),
-      ...attr("langfuse.observation.status_message", input.error ? text(input.error) : undefined),
-    ],
-    status: input.error ? { code: 2, message: "INDEX_SYNC_FAILED" } : { code: 1 },
-  }];
-  if (input.embedding) {
-    spans.push({
-      traceId,
-      spanId: spanIdFor(idValue, 1),
-      parentSpanId: rootSpanId,
-      name: "embed.batch",
-      kind: 1,
-      startTimeUnixNano: nanos(input.startedAt, Math.max(0, input.durationMs - input.embedding.durationMs)),
-      endTimeUnixNano: nanos(input.startedAt, input.durationMs),
-      attributes: [
-        ...attr("langfuse.observation.type", "embedding"),
-        ...common,
-        ...attr("langfuse.observation.model.name", input.embedding.model),
-        ...attr("langfuse.observation.metadata.dimensions", input.embedding.dimensions),
-        ...attr("langfuse.observation.metadata.total", input.embedding.total),
-        ...attr("langfuse.observation.metadata.embedded", input.embedding.embedded),
-        ...attr("langfuse.observation.metadata.skipped", input.embedding.skipped),
-      ],
-    });
-  }
-  return { resourceSpans: [{ resource: { attributes: Object.entries(options.resource).flatMap(([key, value]) => attr(key, value)) }, scopeSpans: [{ scope: { name: "ketchupe-index" }, spans }] }] };
-}
-
 function scoreTrace(score: Score, resource: Record<string, string>, environment: string): unknown {
   const timestamp = new Date().toISOString();
   const idValue = score.id ?? randomUUID();
@@ -617,7 +525,6 @@ export class LangfuseExporter {
       "host.cpu.count": String(cpus().length),
       "host.memory.bucket_gib": String(2 ** Math.ceil(Math.log2(memoryGiB))),
       "ketchupe.install_hmac": hmac(this.identity.installId, "ketchupe-install"),
-      "ketchupe.embedding_backend": process.env.TOMATO_EMBEDDING_BACKEND || "onnx-auto",
     };
   }
 
@@ -653,13 +560,6 @@ export class LangfuseExporter {
     if (!built) return;
     this.enqueue(`run:${runId}`, "run", runId);
     if (built.terminal) this.enqueueRunScores(runId, built.scores);
-    this.schedule();
-  }
-
-  indexSync(input: IndexSyncTelemetry): void {
-    if (!this.enabled) return;
-    const id = randomUUID();
-    this.enqueue(`trace:${id}`, "trace", null, buildIndexTrace(id, input, this.traceOptions()));
     this.schedule();
   }
 

@@ -1,4 +1,4 @@
-// Shared text helpers; kept dependency-free so the main process can use them without loading kordoc.
+// Shared text helpers; kept dependency-free so the main process can use them without loading document parsers.
 export const CJK_RUN = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff66-\uff9f]+/gu;
 
 export function estimateTokens(text: string): number {

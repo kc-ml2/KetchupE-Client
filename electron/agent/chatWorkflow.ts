@@ -6,7 +6,6 @@ import type { AgentStreamEvent, AppliedContext, CitationSummary, RunStatus } fro
 import {
   AgentError,
   LIMITS,
-  type AgentErrorCode,
   validateDecision,
   type Evidence,
   type Observation,
@@ -21,11 +20,11 @@ import { selectContext } from "./context.ts";
 import type { ModelCallInfo, ModelClient } from "./modelClient.ts";
 import { alwaysSearchDecision, derivePolicySignals, gatedDecision, profileFingerprint, smallTalkDecision } from "./policy.ts";
 import { appendMessage, findOpenRun, getRun, getThread, setRunStatus } from "./store.ts";
-import { chunkToEvidence, normalizeQuery, resultToEvidence, withTimeout, type EvidenceSource, type SearchTools } from "./tools.ts";
+import { normalizeQuery, withTimeout, type SearchTools } from "./tools.ts";
 import { readTrace, TraceWriter } from "./trace.ts";
 import { discoveryCall, registerDiscoveryTools } from "./discoveryTools.ts";
 import { ToolRegistry } from "./toolRegistry.ts";
-import { MARU_EXCERPT_CHARS } from "./maru.ts";
+import { excerptAround, MARU_EXCERPT_CHARS, maruKeywords } from "./maru.ts";
 import { stripInvalidCitations, validateCitations } from "./verify.ts";
 import { cancelWaitingRun, startWorkflowRun, type RunHandle } from "./runLifecycle.ts";
 
@@ -44,7 +43,6 @@ export type ChatWorkflowOptions = {
   toolsReady?: Promise<unknown>;
   workflows?: () => readonly WorkflowRoute[];
   profiles: ChatProfiles;
-  activeCollections: (workspaceId: string) => string[];
   excludedMaruStorages?: (workspaceId: string) => string[];
   authorizeContext?: (threadId: string, signal: AbortSignal) => Promise<void>;
   onExternalDocuments?: (threadId: string, documents: ExternalDocumentRef[]) => void;
@@ -64,7 +62,6 @@ type RunContext = {
   workspaceId: string;
   state: PolicyState;
   contextText: string;
-  sources: Map<string, EvidenceSource>;
   searchCache: Map<string, Observation>;
   controller: AbortController;
   deadline: number;
@@ -72,7 +69,6 @@ type RunContext = {
   seq: number;
 };
 
-const NEIGHBOR_SPAN = 1;
 const MAX_DECIDE_ATTEMPTS = 2;
 const EXTERNAL_DOCUMENT_TIMEOUT_MS = 120_000;
 
@@ -124,7 +120,6 @@ export class ChatWorkflow {
       answerProfile: this.fingerprints.answer,
     }, input.runId);
     const context = selectContext(db, { workspaceId: input.workspaceId, threadId: thread.id, userGoal: goal, excludeMessageId: messageId });
-    const activeCollections = this.options.activeCollections(input.workspaceId);
     const state: PolicyState = {
       runId,
       answerMode,
@@ -132,7 +127,6 @@ export class ChatWorkflow {
       step: 1,
       userGoal: goal,
       selectedMemories: context.memories,
-      activeCollections,
       excludedMaruStorages: this.options.tools.maru ? this.options.excludedMaruStorages?.(input.workspaceId) ?? [] : [],
       availableTools: this.toolRegistry.catalog(),
       maruAvailable: Boolean(this.options.tools.maru),
@@ -151,7 +145,7 @@ export class ChatWorkflow {
     };
     const run = this.createContext(runId, thread.id, input.workspaceId, state, context.contextText);
     const metadata = typeof this.options.runMetadata === "function" ? this.options.runMetadata() : this.options.runMetadata;
-    run.trace.record("run.started", "input", { workspaceId: input.workspaceId, threadId: thread.id, messageId, profiles: this.fingerprints, activeCollections, excludedMaruStorages: state.excludedMaruStorages, ...metadata });
+    run.trace.record("run.started", "input", { workspaceId: input.workspaceId, threadId: thread.id, messageId, profiles: this.fingerprints, excludedMaruStorages: state.excludedMaruStorages, ...metadata });
     run.trace.record("context.selected", "context", { ...context.selected, tokenEstimate: context.tokenEstimate });
     return { runId, done: this.runLoop(run) };
   }
@@ -185,16 +179,6 @@ export class ChatWorkflow {
     };
     const contextText = String(decided.payload.contextText ?? "");
     const run = this.createContext(runId, record.threadId, workspaceId, state, `${contextText}\n\nassistant: ${question}\nuser: ${reply}`.trim());
-    for (const row of db.prepare("SELECT * FROM citations WHERE run_id = ?").all(runId) as Record<string, unknown>[]) {
-      run.sources.set(String(row.evidence_id), {
-        evidenceId: String(row.evidence_id),
-        sourceId: String(row.source_id),
-        chunkId: String(row.chunk_id),
-        path: String(row.path),
-        title: String(row.title),
-        locator: JSON.parse(String(row.locator)),
-      });
-    }
     setRunStatus(db, runId, "running");
     run.trace.record("interaction.recorded", "feedback", { kind: "clarification_answered", messageId: message.id });
     return { runId, done: this.runLoop(run) };
@@ -235,7 +219,6 @@ export class ChatWorkflow {
       workspaceId,
       state,
       contextText,
-      sources: new Map(),
       searchCache: new Map(),
       controller: new AbortController(),
       deadline: Date.now() + state.remaining.wallTimeMs,
@@ -436,7 +419,7 @@ export class ChatWorkflow {
         }
         const proposedSearch = decision.search;
         const duplicateSearch = decision.action === "SEARCH"
-          && proposedSearch?.tool === "search_local_docs"
+          && proposedSearch?.tool === "search_documents"
           && run.searchCache.has(normalizeQuery(proposedSearch.query));
         return duplicateSearch ? this.coerce(run, decision) : decision;
       }
@@ -470,29 +453,28 @@ export class ChatWorkflow {
     return { modelCalls: calls.length, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
   }
 
-  private addEvidence(run: RunContext, items: Array<{ evidence: Evidence; source: EvidenceSource }>): string[] {
-    const ids: string[] = [];
-    for (const item of items) {
-      const existing = run.state.evidence.find((known) => known.chunkId === item.evidence.chunkId);
-      if (existing) {
-        ids.push(existing.evidenceId);
-        continue;
-      }
-      run.state.evidence.push(item.evidence);
-      run.sources.set(item.evidence.evidenceId, item.source);
-      this.options.db.prepare(`
-        INSERT OR IGNORE INTO citations (run_id, evidence_id, source_id, chunk_id, path, title, locator) VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(run.runId, item.evidence.evidenceId, item.source.sourceId, item.source.chunkId, item.source.path, item.source.title, JSON.stringify(item.source.locator));
-      ids.push(item.evidence.evidenceId);
-    }
+  /** Records one evidence item (deduplicated by chunk) and its citation row; returns the stable evidence id. */
+  private recordEvidence(run: RunContext, item: Omit<Evidence, "evidenceId"> & { path: string }): string {
+    const existing = run.state.evidence.find((known) => known.chunkId === item.chunkId);
+    if (existing) return existing.evidenceId;
+    const evidence: Evidence = {
+      evidenceId: `e${run.state.evidence.length + 1}`,
+      sourceId: item.sourceId,
+      chunkId: item.chunkId,
+      title: item.title,
+      breadcrumb: item.breadcrumb,
+      locator: item.locator,
+      snippet: item.snippet.slice(0, this.limits.evidenceSnippetChars),
+      score: item.score,
+    };
+    run.state.evidence.push(evidence);
+    this.options.db.prepare(`
+      INSERT OR IGNORE INTO citations (run_id, evidence_id, source_id, chunk_id, path, title, locator) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(run.runId, evidence.evidenceId, item.sourceId, item.chunkId, item.path, item.title, JSON.stringify(item.locator));
     if (run.state.evidence.length > this.limits.maxEvidence) {
       run.state.evidence = [...run.state.evidence].sort((left, right) => right.score - left.score).slice(0, this.limits.maxEvidence);
     }
-    return ids;
-  }
-
-  private nextEvidenceId(run: RunContext): string {
-    return `e${run.sources.size + 1}`;
+    return evidence.evidenceId;
   }
 
   private async search(run: RunContext, decision: PolicyDecision, parentSeq: number): Promise<Observation> {
@@ -539,20 +521,27 @@ export class ChatWorkflow {
       this.emit(run, "status", { phase: "searching", query: `MARU ${document.path}` });
       let observation: Observation;
       try {
-        const imported = await withTimeout(
+        const read = await withTimeout(
           this.options.tools.maru.readDocument(document, run.controller.signal),
           Math.min(EXTERNAL_DOCUMENT_TIMEOUT_MS, run.state.remaining.wallTimeMs),
           "TOOL_TIMEOUT",
           run.controller.signal,
         );
-        const result = await withTimeout(this.options.tools.search(query, [imported.collection]), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", run.controller.signal);
-        let items = result.results.map((item) => resultToEvidence(item, this.nextEvidenceIdFor(run, item.chunkId), this.limits.evidenceSnippetChars));
-        if (!items.length) {
-          const chunks = await withTimeout(this.options.tools.sourceChunks(imported.sourceId), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", run.controller.signal);
-          items = chunks.slice(0, this.limits.maxEvidence).map((chunk, index) => chunkToEvidence(chunk, this.nextEvidenceIdFor(run, chunk.chunkId), 1 / (index + 1), this.limits.evidenceSnippetChars));
-        }
-        const ids = this.addEvidence(run, items);
-        observation = { kind: "search", resultIds: ids, effectiveMode: result.effectiveMode, latencyMs: Date.now() - startedAt };
+        const sourceId = `maru:${read.document.refId}`;
+        const excerpt = excerptAround(read.text, maruKeywords(query));
+        const ids = excerpt
+          ? [this.recordEvidence(run, {
+              sourceId,
+              chunkId: `${sourceId}:${createHash("sha256").update(excerpt).digest("hex").slice(0, 16)}`,
+              title: read.document.path,
+              breadcrumb: [read.document.storageName ?? read.document.storageId],
+              locator: {},
+              snippet: excerpt,
+              score: 0,
+              path: sourceId,
+            })]
+          : [];
+        observation = { kind: "search", resultIds: ids, effectiveMode: "keyword", latencyMs: Date.now() - startedAt };
       } catch (error) {
         if (error instanceof AgentError && error.code === "CANCELLED") throw error;
         observation = { kind: "tool_error", code: error instanceof AgentError ? error.code : "TOOL_UNAVAILABLE" };
@@ -560,7 +549,7 @@ export class ChatWorkflow {
       run.trace.record("tool.completed", "retrieval", { tool: search.tool, refId: document.refId, observation, evidence: this.observedEvidence(run, observation) }, { parentSeq: toolSeq, startedAt });
       return observation;
     }
-    if (search.tool === "search_local_docs") {
+    if (search.tool === "search_documents") {
       const query = search.query ?? "";
       const key = normalizeQuery(query);
       const cached = run.searchCache.get(key);
@@ -569,62 +558,30 @@ export class ChatWorkflow {
         return cached;
       }
       run.state.remaining.searches -= 1;
-      const maruScope = this.maruScope(run);
-      const toolSeq = run.trace.record("tool.started", "retrieval", { tool: search.tool, query, collections: run.state.activeCollections, maruExcluded: maruScope ?? undefined }, { parentSeq });
-      this.emit(run, "status", { phase: "searching", query });
-      // Local and MARU run in parallel; either one alone still yields evidence.
-      const signal = run.controller.signal;
       const maru = this.options.tools.maru;
-      const [local, remote] = await Promise.allSettled([
-        withTimeout(this.options.tools.search(query, run.state.activeCollections), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", signal),
-        maruScope === null || !maru?.searchExcerpts
-          ? Promise.resolve(undefined)
-          : withTimeout(maru.searchExcerpts(query, maruScope, signal), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", signal),
-      ]);
-      for (const settled of [local, remote]) {
-        if (settled.status === "rejected" && settled.reason instanceof AgentError && settled.reason.code === "CANCELLED") throw settled.reason;
-      }
-      const errorCode = (reason: unknown): AgentErrorCode => reason instanceof AgentError ? reason.code : "TOOL_UNAVAILABLE";
+      const maruScope = this.maruScope(run);
+      const toolSeq = run.trace.record("tool.started", "retrieval", { tool: search.tool, query, maruExcluded: maruScope ?? undefined }, { parentSeq });
+      this.emit(run, "status", { phase: "searching", query });
       let observation: Observation;
-      if (local.status === "rejected" && (remote.status === "rejected" || !remote.value)) {
-        observation = { kind: "tool_error", code: errorCode(local.reason) };
-      } else {
-        const ids = local.status === "fulfilled"
-          ? this.addEvidence(run, local.value.results.map((item) => resultToEvidence(item, this.nextEvidenceIdFor(run, item.chunkId), this.limits.evidenceSnippetChars)))
-          : [];
-        if (remote.status === "fulfilled" && remote.value) {
-          this.options.onExternalDocuments?.(run.threadId, remote.value.map(({ document }) => document));
-          ids.push(...this.addMaruEvidence(run, remote.value, MARU_EXCERPT_CHARS));
+      try {
+        const found = maruScope === null || !maru?.searchExcerpts
+          ? []
+          : await withTimeout(maru.searchExcerpts(query, maruScope, run.controller.signal), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", run.controller.signal);
+        if (found.length) {
+          this.options.onExternalDocuments?.(run.threadId, found.map(({ document }) => document));
+          observation = { kind: "search", resultIds: this.addMaruEvidence(run, found, MARU_EXCERPT_CHARS), effectiveMode: "keyword", latencyMs: Date.now() - startedAt };
+        } else {
+          observation = { kind: "search", resultIds: [], effectiveMode: "keyword", latencyMs: Date.now() - startedAt };
         }
-        observation = { kind: "search", resultIds: ids, effectiveMode: local.status === "fulfilled" ? local.value.effectiveMode : "keyword", latencyMs: Date.now() - startedAt };
+      } catch (error) {
+        if (error instanceof AgentError && error.code === "CANCELLED") throw error;
+        observation = { kind: "tool_error", code: error instanceof AgentError ? error.code : "TOOL_UNAVAILABLE" };
       }
-      run.searchCache.set(key, observation);
-      run.trace.record("tool.completed", "retrieval", {
-        tool: search.tool,
-        observation,
-        evidence: this.observedEvidence(run, observation),
-        ...(local.status === "rejected" ? { localError: errorCode(local.reason) } : {}),
-        ...(remote.status === "rejected" ? { maruError: errorCode(remote.reason) } : {}),
-      }, { parentSeq: toolSeq, startedAt });
+      if (observation.kind === "search") run.searchCache.set(key, observation);
+      run.trace.record("tool.completed", "retrieval", { tool: search.tool, observation, evidence: this.observedEvidence(run, observation) }, { parentSeq: toolSeq, startedAt });
       return observation;
     }
-
-    if (search.tool !== "get_document_context") throw new AgentError("INVALID_DECISION", "Unknown search tool");
-    const anchor = run.state.evidence.find((item) => item.evidenceId === search.evidenceId);
-    if (!anchor) throw new AgentError("INVALID_DECISION", "unknown evidenceId for get_document_context");
-    run.state.remaining.searches -= 1;
-    const toolSeq = run.trace.record("tool.started", "retrieval", { tool: search.tool, evidenceId: anchor.evidenceId }, { parentSeq });
-    let observation: Observation;
-    try {
-      const chunks = await withTimeout(this.options.tools.neighbors(anchor.chunkId, NEIGHBOR_SPAN, NEIGHBOR_SPAN), this.limits.toolTimeoutMs, "TOOL_TIMEOUT", run.controller.signal);
-      const ids = this.addEvidence(run, chunks.map((chunk) => chunkToEvidence(chunk, this.nextEvidenceIdFor(run, chunk.chunkId), anchor.score, this.limits.evidenceSnippetChars)));
-      observation = { kind: "search", resultIds: ids, effectiveMode: "keyword", latencyMs: Date.now() - startedAt };
-    } catch (error) {
-      if (error instanceof AgentError && error.code === "CANCELLED") throw error;
-      observation = { kind: "tool_error", code: error instanceof AgentError ? error.code : "TOOL_UNAVAILABLE" };
-    }
-    run.trace.record("tool.completed", "retrieval", { tool: search.tool, observation, evidence: this.observedEvidence(run, observation) }, { parentSeq: toolSeq, startedAt });
-    return observation;
+    throw new AgentError("INVALID_DECISION", "Unknown search tool");
   }
 
   /** Storages to skip, or null when MARU is unavailable. An explicit MARU request also searches storages turned off. */
@@ -637,30 +594,26 @@ export class ChatWorkflow {
     const known = new Map((run.state.externalDocuments ?? []).map((document) => [document.refId, document]));
     for (const { document } of excerpts) known.set(document.refId, document);
     run.state.externalDocuments = [...known.values()];
-    return this.addEvidence(run, excerpts.map(({ document, text }) => {
+    return excerpts.map(({ document, text }) => {
       const sourceId = `maru:${document.refId}`;
-      const chunkId = `${sourceId}:${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
-      const evidenceId = this.nextEvidenceIdFor(run, chunkId);
-      return {
-        // score 0: a literal-match excerpt carries no rank signal comparable to Tomato's RRF scores.
-        evidence: { evidenceId, sourceId, chunkId, title: document.path, breadcrumb: [document.storageName ?? document.storageId], locator: {}, snippet: text.slice(0, snippetChars), score: 0 },
-        source: { evidenceId, sourceId, chunkId, path: sourceId, title: document.path, locator: {} },
-      };
-    }));
+      return this.recordEvidence(run, {
+        sourceId,
+        chunkId: `${sourceId}:${createHash("sha256").update(text).digest("hex").slice(0, 16)}`,
+        title: document.path,
+        breadcrumb: [document.storageName ?? document.storageId],
+        locator: {},
+        snippet: text.slice(0, snippetChars),
+        // score 0: a literal-match excerpt carries no rank signal unlike a ranked index.
+        score: 0,
+        path: sourceId,
+      });
+    });
   }
 
   private observedEvidence(run: RunContext, observation: Observation): Evidence[] {
     if (observation.kind !== "search") return [];
     const ids = new Set(observation.resultIds);
     return run.state.evidence.filter((item) => ids.has(item.evidenceId));
-  }
-
-  /** Reuses the id of an already-issued chunk so ids stay stable within a run. */
-  private nextEvidenceIdFor(run: RunContext, chunkId: string): string {
-    for (const source of run.sources.values()) if (source.chunkId === chunkId) return source.evidenceId;
-    const id = this.nextEvidenceId(run);
-    run.sources.set(id, { evidenceId: id, sourceId: "", chunkId, path: "", title: "", locator: {} });
-    return id;
   }
 
   private async verify(run: RunContext, decision: PolicyDecision, parentSeq: number): Promise<Observation> {

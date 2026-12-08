@@ -7,7 +7,6 @@ const state: PolicyState = {
   step: 1,
   userGoal: "q",
   selectedMemories: [],
-  activeCollections: ["work"],
   recentMessages: [],
   evidence: [{ evidenceId: "e1", sourceId: "s", chunkId: "c", title: "t", breadcrumb: [], locator: {}, snippet: "x", score: 1 }],
   previousDecisions: [],
@@ -36,7 +35,7 @@ describe("validateDecision", () => {
   });
 
   it("accepts a valid search", () => {
-    const result = validateDecision({ ...base, action: "SEARCH", search: { tool: "search_local_docs", query: "연차" } }, state);
+    const result = validateDecision({ ...base, action: "SEARCH", search: { tool: "search_documents", query: "연차" } }, state);
     expect(result.ok).toBe(true);
   });
   it("rejects probability out of range", () => {
@@ -46,13 +45,13 @@ describe("validateDecision", () => {
   it("requires action-specific fields", () => {
     expect(validateDecision({ ...base, action: "ASK" }, state).ok).toBe(false);
     expect(validateDecision({ ...base, action: "STOP" }, state).ok).toBe(false);
-    expect(validateDecision({ ...base, action: "SEARCH", search: { tool: "get_document_context", evidenceId: "nope" } }, state).ok).toBe(false);
-    expect(validateDecision({ ...base, action: "SEARCH", search: { tool: "get_document_context", evidenceId: "e1" } }, state).ok).toBe(true);
+    expect(validateDecision({ ...base, action: "SEARCH", search: { tool: "search_documents", query: "  " } }, state).ok).toBe(false);
+    expect(validateDecision({ ...base, action: "SEARCH", search: { tool: "search_documents", query: "e1" } }, state).ok).toBe(true);
   });
   it("enforces budget over the model", () => {
     const result = validateDecision({ ...base, action: "VERIFY", claimsToVerify: ["a"] }, state);
     expect(result).toMatchObject({ ok: false, code: "BUDGET_EXCEEDED" });
-    const noSearch = validateDecision({ ...base, action: "SEARCH", search: { tool: "search_local_docs", query: "x" } }, { ...state, remaining: { ...state.remaining, searches: 0 } });
+    const noSearch = validateDecision({ ...base, action: "SEARCH", search: { tool: "search_documents", query: "x" } }, { ...state, remaining: { ...state.remaining, searches: 0 } });
     expect(noSearch).toMatchObject({ ok: false, code: "BUDGET_EXCEEDED" });
     const noAnswerCall = validateDecision({ ...base, action: "ANSWER" }, { ...state, remaining: { ...state.remaining, modelCalls: 0 } });
     expect(noAnswerCall).toMatchObject({ ok: false, code: "BUDGET_EXCEEDED" });

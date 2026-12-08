@@ -9,14 +9,14 @@ KetchupE is an Electron desktop app for local document search, grounded answers,
 ```text
 React → email authentication → session-bound preload IPC → request Harness (runtime wires dependencies)
                             ├─ chat → ChatWorkflow answer / handoff → LiteLLM
-                            ├─ rag → ChatWorkflow → Tomato / MARU / Trolley / LiteLLM
-                            ├─ doc → CanvasFlow → Tomato / LiteLLM
+                            ├─ rag → ChatWorkflow → MARU / Trolley / LiteLLM
+                            ├─ doc → CanvasFlow → MARU / LiteLLM
                             ├─ work_sources → WorkSourcesFlow → workbook worker
                             ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                             └─ business tool → BusinessFlow → business worker
 
 Local state → accounts/<email-derived account id>/agent.sqlite
-Search data → separate Tomato index and artifacts
+Search data → shared storages remote (MARU); downloaded documents cached per account
 Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 ```
 
@@ -26,7 +26,6 @@ Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 | Harness | Request identity, routing, start/resume/cancel, bounded workflow handoffs | [harness.ts](../electron/agent/harness.ts), [workflows.ts](../electron/agent/workflows.ts) |
 | Tool registry | Approved read-only capability catalog, schema validation and bounded execution | [toolRegistry.ts](../electron/agent/toolRegistry.ts), [discoveryTools.ts](../electron/agent/discoveryTools.ts) |
 | ChatWorkflow / policy | General answers, bounded RAG execution and handoff proposals | [chatWorkflow.ts](../electron/agent/chatWorkflow.ts), [policy.ts](../electron/agent/policy.ts), [contracts.ts](../electron/agent/contracts.ts) |
-| Tomato | Parsing, chunks, indexing, retrieval in a utility process | [tomato/](../electron/tomato/), [tomatoClient.ts](../electron/tomato/tomatoClient.ts) |
 | Model client | LiteLLM transport, streaming, usage, cancellation | [modelClient.ts](../electron/agent/modelClient.ts), [liveModelClient.ts](../electron/agent/liveModelClient.ts) |
 | Canvas | Reference selection, drafts, edits, document snapshots | [canvas/flow.ts](../electron/agent/canvas/flow.ts) |
 | Work sources | Local workbook registration, mapping and extraction | [work/](../electron/work/), [workSourcesFlow.ts](../electron/agent/workSourcesFlow.ts) |
@@ -34,7 +33,7 @@ Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 | Renderer | Conversations, input cards, draft editing, run status | [AgentPage.tsx](../src/Pages/AgentPage.tsx), [components/](../src/Features/Agent/components/), [hooks/](../src/Features/Agent/hooks/) |
 | Persistence / IPC | Migrations, stored state, process boundary validation | [db/](../electron/db/), [ipc/](../electron/ipc/), [app-types/](../src/app-types/) |
 
-Email authentication and credential provisioning live in `electron/auth/`; see [authentication](AUTHENTICATION.md). Only the active login is encrypted with Electron safeStorage. Temporary broker tokens stay in main-process memory. Account runtimes, SQLite, Tomato indexes, MARU caches, and output folders are isolated; legacy root-level stores are never adopted automatically. IPC calls/events carry a random session ID, and logout drains the old runtime before another account opens. The renderer does not directly access files, databases, or credentials. A workflow owns its lifecycle; a tool performs a bounded operation. MCP is a transport for remote tools, not a workflow engine.
+Email authentication and credential provisioning live in `electron/auth/`; see [authentication](AUTHENTICATION.md). Only the active login is encrypted with Electron safeStorage. Temporary broker tokens stay in main-process memory. Account runtimes, SQLite, MARU caches, and output folders are isolated; legacy root-level stores are never adopted automatically. IPC calls/events carry a random session ID, and logout drains the old runtime before another account opens. The renderer does not directly access files, databases, or credentials. A workflow owns its lifecycle; a tool performs a bounded operation. MCP is a transport for remote tools, not a workflow engine.
 
 ## Run lifecycle
 
@@ -75,14 +74,14 @@ Dedicated execution workflows take precedence. Excel execution requests without 
 
 The policy proposes `SEARCH`, `ASK`, `VERIFY`, `ANSWER`, `STOP`, or `HANDOFF`; ChatWorkflow validates the decision, executes local actions, and yields handoffs to the request Harness. Policy code does not own I/O. `llm`, `always-search`, and `gated` strategies share the same execution contracts.
 
-1. Select active collections, recent messages, and confirmed memory.
+1. Select recent messages and confirmed memory.
 2. Build policy state, including the registered capability descriptions and schemas, and validate the next action against availability and remaining budget. Provider names are not required in user requests.
 3. Execute retrieval or verification, ask for missing information, answer with citations, or stop.
 4. Persist observations, usage, evidence, decisions, and the terminal outcome.
 
 `ASK` saves state and exits the loop. Resume restores policy state, remaining budget, and context from trace, plus evidence locators from citations. It continues the same run.
 
-Tomato uses KorDoc parsing, FTS5/BM25, multilingual E5 embeddings, and reciprocal-rank fusion. Keyword search remains available before embeddings are ready. Active collections constrain search; content hashes and parser/chunker fingerprints drive reindexing. Filesystem watchers reconcile missed changes. Vector search uses an in-process HNSW index per collection (`electron/tomato/hnsw.ts`, pure TypeScript, no native dependency): exact flat scan below 2,000 vectors, approximate search above, persisted next to the SQLite index (`hnsw-<collection>.json` + `.f32`) and reconciled against SQLite by content hash on every search. Embeddings never truncate: a chunk longer than the model's 512-token input is split into ≤480-token windows that each repeat the title/breadcrumb header, and the window vectors are pooled by a token-weighted mean into one 384-d unit vector, so the `embeddings` schema is unchanged. The embedding profile string carries the window size; changing it re-embeds every chunk.
+Retrieval is remote-only: `search_documents` reduces the question to a few literal keywords and searches the shared storages the account can read. Nothing is parsed, chunked, embedded or indexed locally, so there is no local corpus, vector index or filesystem watcher. Evidence is a bounded excerpt (about 1,000 characters) around the first keyword hit, which also means answers cite shared-document passages rather than local files.
 
 Memory selection uses pinned confirmed entries, relevant confirmed entries, then recent messages. Model-proposed memory needs user confirmation. The answer stores a snapshot of applied memory; editing memory later does not rewrite that history. UI message pagination and model context limits are independent.
 
@@ -90,7 +89,7 @@ Answers stream provisionally before final citation validation. A valid citation 
 
 ## Remote services and observability
 
-- **MARU:** storage browsing/search and authorized document download. Every accessible storage except those turned off in the Files tab (on by default; turned-off ones too when the question mentions MARU) are searched in the same `search_local_docs` step as local collections: the question is reduced to up to three literal keywords, `find_storage` runs per keyword × storage with `include_content`, and about 1,000 characters around the first hit of the best-matching files become citable evidence. MARU matching is literal (ripgrep over files and pre-extracted PDF/Office/HWP text), not semantic. Opening a citation renews the exact document URL, checks HTTPS/origin/size, caches locally, and indexes through Tomato. Signed URLs stay out of prompts and trace.
+- **MARU:** storage browsing, search and authorized document download. Every accessible storage except those turned off by the person (on by default; turned-off ones too when the question mentions MARU) is searched by `search_documents`: the question is reduced to up to three literal keywords, `find_storage` runs per keyword × storage with `include_content`, and about 1,000 characters around the first hit of the best-matching files become citable evidence. MARU matching is literal (ripgrep over files and pre-extracted PDF/Office/HWP text), not semantic. `read_external_document` reads a discovered document's extracted text without downloading it. Opening a citation re-authorizes the exact document, checks HTTPS/origin/size, and caches the file locally. Signed URLs stay out of prompts and trace.
 - **Trolley:** capability checks and Operation listing only. Listing an Operation does not enable its execution.
 - **LiteLLM:** configured model transport. It does not own local state or business calculations.
 - **Telemetry:** local SQLite remains authoritative. The outbox retries delivery to the service-owned gateway; desktop builds do not contain Langfuse secrets. Content modes are `ops`, `redacted_eval`, and `internal_full`; redaction is not a guarantee that all personal data is removed. Trolley content is excluded from central telemetry.
@@ -101,8 +100,8 @@ Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); server semantic
 
 ## Constraints and unfinished validation
 
-- Local storage does not mean offline operation: selected context reaches LiteLLM, configured telemetry reaches the gateway, and initial embedding downloads require network access.
-- Collection selection and workspace IDs are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Downloaded MARU indexes (`maru_*`) are excluded from local collection searches; MARU storages are searched remotely instead. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Real broker/MARU group authorization still requires live integration validation.
+- Local storage does not mean offline operation: selected context reaches LiteLLM and configured telemetry reaches the gateway.
+- Workspace IDs and storage on/off switches are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Real broker/MARU group authorization still requires live integration validation.
 - Filesystem artifacts and SQLite are not one atomic transaction. Source hashes do not preserve old source content. A model alias does not pin an immutable model checkpoint.
 - Outbox delivery is at least once; central deduplication is required. Retry count and outbox storage are not globally bounded. No production throughput, latency SLO, or region-failure guarantee has been established.
 - Arbitrary MCP installation UI, user-supplied code/SKILL execution, multi-agent delegation, and generic remote writes are not implemented.

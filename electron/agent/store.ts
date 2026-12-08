@@ -33,12 +33,6 @@ export function setCollectionActive(db: DatabaseSync, workspaceId: string, colle
   `).run(workspaceId, collection, active ? 1 : 0);
 }
 
-/** Collections default to active until explicitly turned off. */
-export function inactiveCollections(db: DatabaseSync, workspaceId: string): Set<string> {
-  const rows = db.prepare("SELECT collection FROM workspace_collections WHERE workspace_id = ? AND active = 0").all(workspaceId) as Array<{ collection: string }>;
-  return new Set(rows.map((row) => row.collection));
-}
-
 /** MARU storages are stored as `maru:<storage id>` rows and, like local folders, default to on. */
 export const MARU_STORAGE_PREFIX = "maru:";
 export function excludedMaruStorages(db: DatabaseSync, workspaceId: string): string[] {

@@ -3,7 +3,7 @@ import type { SelectedMemory } from "./contracts.ts";
 import { pinnedMemories, searchConfirmedMemories } from "./memory.ts";
 import { getRun, getWorkspace, recentMessages } from "./store.ts";
 import type { RoutingContext } from "./router.ts";
-import { estimateTokens } from "../tomato/text.ts";
+import { estimateTokens } from "./text.ts";
 
 export const MEMORY_CONTEXT_TOKEN_LIMIT = 1500;
 export const RECENT_MESSAGE_COUNT = 12;

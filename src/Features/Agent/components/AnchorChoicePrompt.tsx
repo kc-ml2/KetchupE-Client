@@ -6,8 +6,6 @@ interface AnchorChoicePromptProps {
   candidates: AnchorCandidate[];
   /** 결정 모델이 추천한 후보 */
   recommendedIds?: string[];
-  /** 참고할 파일 올리기. 없으면 버튼을 숨긴다. */
-  onUpload?: () => void;
   selectedIds: string[];
   disabled: boolean;
   onToggle: (documentId: string) => void;
@@ -18,7 +16,6 @@ interface AnchorChoicePromptProps {
 const AnchorChoicePrompt = ({
   candidates,
   recommendedIds = [],
-  onUpload,
   selectedIds,
   disabled,
   onToggle,
@@ -65,9 +62,6 @@ const AnchorChoicePrompt = ({
                   </span>
                   <span className="shrink-0 text-xs text-[#71717A]">{index + 1}.</span>
                   <span className="break-all">{candidate.name}</span>
-                  {candidate.source === "upload" && (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[#F4F4F5] text-[#52525B] dark:bg-[#27272A] dark:text-[#A1A1AA]">올린 파일</span>
-                  )}
                   {candidate.source === "maru" && (
                     <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[#F4F4F5] text-[#52525B] dark:bg-[#27272A] dark:text-[#A1A1AA]">MARU</span>
                   )}
@@ -89,18 +83,6 @@ const AnchorChoicePrompt = ({
                 className="px-3 py-1.5 rounded-lg text-sm font-medium bg-[#0066FF] text-white hover:bg-[#0052CC] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 선택한 문서 참고하기
-              </button>
-            )}
-            {onUpload && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={onUpload}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                  candidates.length ? "border border-[#D4D4D8] text-[#18181B] dark:text-[#FAFAFA] hover:border-[#0066FF]" : "bg-[#0066FF] text-white hover:bg-[#0052CC]"
-                }`}
-              >
-                {candidates.length ? "다른 파일 올리기" : "참고할 파일 올리기"}
               </button>
             )}
             <button

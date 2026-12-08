@@ -4,7 +4,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import type { TomatoClient } from "../tomato/tomatoClient.ts";
 import { McpConnection } from "./mcp.ts";
 import { excerptAround, MARU_EXCERPT_CHARS, MaruClient, maruKeywords, normalizeMaruFindResult, sanitizeMaruResult } from "./maru.ts";
 
@@ -13,7 +12,7 @@ it("browses MARU directories with nullable sizes and nanosecond timestamps", asy
     results: [{ path: "docs/folder", type: "directory", size: null, modified_at_ns: 1700000000000000000 }, { path: "docs/file.txt", type: "file", size: 5 }], truncated: true,
   } });
   try {
-    const client = new MaruClient("test", "test", "/tmp/maru-test", {} as TomatoClient);
+    const client = new MaruClient("test", "test", "/tmp/maru-test");
     const listing = await client.browseFolder("storage", "docs", new AbortController().signal);
     expect(listing.truncated).toBe(true);
     expect(listing.entries[0]).toMatchObject({ name: "folder", path: "docs/folder", kind: "directory", modifiedAt: "2023-11-14T22:13:20.000Z" });
@@ -30,7 +29,7 @@ it("removes credentials and download URLs from connection diagnostics", () => {
   })).toEqual({ storage_id: "storage-a", nested: {}, message: "Download [URL omitted]" });
 });
 
-it("rechecks MARU access before using a cached document and refuses a later denial", async () => {
+it("rechecks MARU access before reusing a cached download and refuses a later denial", async () => {
   const cache = await mkdtemp(join(tmpdir(), "maru-access-"));
   const modified = "2026-10-12T00:00:00Z";
   const version = createHash("sha256").update(`${modified}\u00004`).digest("hex").slice(0, 12);
@@ -38,27 +37,61 @@ it("rechecks MARU access before using a cached document and refuses a later deni
   await writeFile(cached, "test");
   const lookup = vi.spyOn(McpConnection.prototype, "callTool").mockResolvedValueOnce({
     content: [], structuredContent: { results: [{
-      storage_id: "storage-a", path: "document.txt", size: 4, modified_at: modified,
+      storage_id: "storage-a", path: "document.txt", type: "file", size: 4, modified_at: modified,
       download: { status: "ready", url: "https://maru.ml2-alpha.com/files/download?token=synthetic" },
     }] },
   }).mockResolvedValueOnce({ content: [], isError: true });
   const fetch = vi.fn(() => { throw new Error("cached content must not be downloaded"); });
   vi.stubGlobal("fetch", fetch);
-  const ingestFile = vi.fn().mockResolvedValue({ collection: "maru_ref-a", sourceId: "source-a", relativePath: "storage-a/document.txt", chunks: 1 });
-  const client = new MaruClient("synthetic-token", "test", cache, { ingestFile } as unknown as TomatoClient);
+  const client = new MaruClient("synthetic-token", "test", cache);
   const document = { refId: "ref-a", provider: "maru" as const, storageId: "storage-a", path: "document.txt" };
   try {
-    await expect(client.readDocument(document, new AbortController().signal)).resolves.toMatchObject({ sourceId: "source-a" });
+    await expect(client.downloadDocument(document, new AbortController().signal)).resolves.toBe(cached);
     expect(lookup).toHaveBeenCalledWith("find_storage", { storage_id: "storage-a", file_path: "document.txt" }, expect.any(AbortSignal));
-    expect(ingestFile).toHaveBeenCalledWith(cached, "maru_ref-a", "storage-a/document.txt");
-    await expect(client.readDocument(document, new AbortController().signal)).rejects.toMatchObject({ code: "TOOL_UNAVAILABLE" });
+    await expect(client.downloadDocument(document, new AbortController().signal)).rejects.toMatchObject({ code: "TOOL_UNAVAILABLE" });
     expect(lookup).toHaveBeenCalledTimes(2);
-    expect(ingestFile).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     lookup.mockRestore();
     vi.unstubAllGlobals();
     await rm(cache, { recursive: true, force: true });
+  }
+});
+
+it("reads citable text straight from MARU without downloading the file", async () => {
+  const lookup = vi.spyOn(McpConnection.prototype, "callTool").mockResolvedValueOnce({
+    content: [], structuredContent: { results: [{
+      storage_id: "storage-a", storage_name: "인사팀", path: "규정/휴가.hwp", type: "file",
+      content: { status: "complete", text: "제3조 휴가\n\n경조사 휴가는 5일이다." },
+    }] },
+  });
+  const fetch = vi.fn(() => { throw new Error("reading must not download"); });
+  vi.stubGlobal("fetch", fetch);
+  const client = new MaruClient("synthetic-token", "test", "/unused");
+  try {
+    const read = await client.readDocument({ refId: "ref-a", provider: "maru", storageId: "storage-a", path: "규정/휴가.hwp" }, new AbortController().signal);
+    expect(read.text).toContain("경조사 휴가는 5일이다");
+    expect(read.document).toMatchObject({ storageId: "storage-a", storageName: "인사팀", path: "규정/휴가.hwp" });
+    expect(lookup).toHaveBeenCalledWith("find_storage", { storage_id: "storage-a", file_path: "규정/휴가.hwp", include_content: true }, expect.any(AbortSignal));
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reports an unavailable body when MARU returns no extracted text", async () => {
+  const lookup = vi.spyOn(McpConnection.prototype, "callTool").mockResolvedValueOnce({
+    content: [], structuredContent: { results: [{
+      storage_id: "storage-a", path: "big.pdf", type: "file", content: { status: "too_large" },
+    }] },
+  });
+  const client = new MaruClient("synthetic-token", "test", "/unused");
+  try {
+    await expect(client.readDocument({ refId: "ref-b", provider: "maru", storageId: "storage-a", path: "big.pdf" }, new AbortController().signal))
+      .rejects.toMatchObject({ code: "TOOL_UNAVAILABLE" });
+  } finally {
+    lookup.mockRestore();
   }
 });
 
@@ -119,7 +152,7 @@ it("fans keywords out per storage, ranks files by keyword hits and skips files w
       : [file("a.hwp", { status: "complete", text: "서문. 연차수당은 정산한다." }), file("b.docx", { status: "complete", text: "정산 절차" })];
     return { content: [], structuredContent: { results } };
   });
-  const client = new MaruClient("synthetic-token", "test", "/unused", {} as TomatoClient);
+  const client = new MaruClient("synthetic-token", "test", "/unused");
   try {
     const excerpts = await client.searchExcerpts("연차수당 정산 규정", ["s-off"], new AbortController().signal);
     expect(calls).toEqual(["연차수당", "정산", "규정"].map((query) => ({ query, storage_id: "s1", include_content: true, max_results: 5 })));

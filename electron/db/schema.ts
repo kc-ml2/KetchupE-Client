@@ -37,7 +37,6 @@ CREATE TABLE IF NOT EXISTS maru_documents (
   thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   ref_id TEXT NOT NULL,
   document TEXT NOT NULL,
-  local_path TEXT,
   PRIMARY KEY (thread_id, ref_id)
 );
 CREATE TABLE IF NOT EXISTS runs (

@@ -25,7 +25,6 @@ import { fileURLToPath, pathToFileURL } from "url";
 import electronUpdater from "electron-updater";
 const { autoUpdater } = electronUpdater;
 import { registerAgentHandlers } from "./ipc/agentHandlers.ts";
-import { registerCollectionHandlers } from "./ipc/collectionHandlers.ts";
 import { registerWorkSourceHandlers } from "./ipc/workSourceHandlers.ts";
 import { startAgentRuntime, type AgentRuntime } from "./agent/runtime.ts";
 import { validateAccountModels } from "./agent/validateModels.ts";
@@ -299,7 +298,7 @@ function stopPeriodicUpdateChecks() {
   updateCheckInterval = undefined;
 }
 
-// One process per userData: two instances would share login.enc, SQLite and the Tomato index files.
+// One process per userData: two instances would share login.enc and SQLite.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
 app.on("second-instance", () => { if (app.isReady()) createWindow(); });
@@ -370,17 +369,13 @@ function setupAuth() {
         account,
         privateRoot: root,
         userData: accountDirectory(root, account.email),
-        workerPath: path.join(__dirname, "tomato.worker.js"),
+        workerDir: __dirname,
         appVersion: app.getVersion(),
         emitAgentEvent: (event) => {
           if (auth?.getState().sessionId === sessionId) broadcast("agent:event", { sessionId, event });
         },
-        emitCollectionsChanged: () => {
-          if (auth?.getState().sessionId === sessionId) broadcast("collection:changed", { sessionId });
-        },
       });
       registerAgentHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
-      registerCollectionHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
       registerWorkSourceHandlers(agentRuntime, path.join(__dirname, "workbook.worker.js"), currentScope.handle, currentScope.assertActive);
       return sessionId;
     },
