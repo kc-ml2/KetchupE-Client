@@ -10,7 +10,7 @@ Independent ExcelJS loads compare every non-target cell value and resolved formu
 
 Limits: 200 edits per step, 12 cumulative steps, existing 5MB file limit and 24-turn budget. These bound repeated XML parsing/comparison and checkpoint growth; a conservative 800KB edit-state guard complements the existing 850KB checkpoint cap. Checkpoints retain ordered applied edit lists, never workbook bytes. Replay re-applies each step to the original fingerprint-matched source. `inspect` remains original-only; edit replies report applied cells and preservation status.
 
-`finish` publishes `<input>-수정.xlsx` as the primary file and requested-format reports as additional files. XLSX is automatically added even for PDF-only requests: asking another format question would prevent delivery of the actual edited workbook. Summary counts unique targets and checks include “고치지 않은 셀 보존”. No-edit behavior is unchanged. Product review should confirm this automatic extra download, primary-file naming, original-only inspection wording, and report presentation for edit-only requests.
+`finish` publishes the report as primary when execute/chart analysis exists, with `<input>-수정.xlsx` appended to additional files. Edit-only runs publish only the modified XLSX (no empty report or additionalFiles), regardless of selected report format. Their summary counts unique targets, lists up to ten cells, and includes “고치지 않은 셀 보존 검사 통과”. No-edit behavior is unchanged.
 
 ## Preservation gate (local arm64 diagnostic, not benchmark scores)
 
@@ -311,4 +311,30 @@ A scored 1.0 for all 30 sampled tasks. B lost preservation for Debugging 01_01 (
 
 ## Follow-up
 
-Range/bulk entry, a worker-isolated edit API with cancellation, edited-input inspection, full LibreOffice recalculation validation, array/data-table editing semantics, and UI copy review remain separate work. Improve CONTRACT/runtime repair guidance and edit-only report/revision UX next. No bench code change is needed: its existing completed.file.bytes submission path consumes the modified workbook.
+Range/bulk entry, edited-input inspection, full LibreOffice recalculation validation, array/data-table editing semantics, and GUI review remain separate work. Improve CONTRACT/runtime repair guidance next. The bench driver now selects an additional file ending in `-수정.xlsx` before falling back to completed.file and records output.source/name.
+
+## P4-2 worker isolation and workflow validation
+
+The utility process accepts `{kind:"edit", bytes, edits}` and returns `{bytes, applied, check}`; errors retain ExcelError codes or CONTRACT. Runtime jobs and per-submission sessions provide optional `ExcelJobs.edit`. Tool application, cumulative replay, and final publication use it when present; Node adapters and old tests fall back to applyEdits. Abort/timeout kills the worker. Inspection/analyze remain caller-deadline bounded; export and edit use the existing 60-second workerMs timeout (previously export only). No evidence from these small fixtures justifies increasing it; large-workbook latency remains unmeasured. Trace schema now accepts phase `edit`, emitted once per applied model edit step, not replay. UI types do not duplicate this enum.
+
+### Real model, real BusinessFlow, no GUI
+
+Executed two submissions once each with `gpt-6.1-terra`, `createLiteLLMClient({thinking:"model"})`, in-memory SQLite and real Excel tool/Node jobs. No retries, three total model calls; no bench runs or Docker builds. Credentials were read directly from the bench .env and never copied or printed. Temporary script: `/tmp/p42-workflow.mjs`; output/response evidence: `/tmp/p42-workflow-So0dPF/results.json`. These local temporary artifacts are not committed. SSF used a narrowly scoped resolve hook; PDF throws, PNG absent. BusinessFlow validated and persisted each output. Both inputs were the same small 매출 sheet with D4 formula `SUM(D10:D9)` and cached result zero.
+
+| Request | Status / primary file | Size | Checks | Summary | Edit steps | Time | Model calls |
+|---|---|---:|---|---|---:|---:|---:|
+| 시트 내용을 표로 정리해 HTML 보고서로 만들어줘 | completed / 매출 시트 내용.html | 3,084 B | 결과 형식·원본 행 범위·누락 검사 passed | Three source rows retained; original sum cache 0 versus item sum 500 explained | 0 | 8,675 ms | 1 |
+| D열 합계 수식이 틀렸으니 고쳐줘 | completed / 매출-수정.xlsx | 6,583 B | 고치지 않은 셀 보존 passed | 1셀 수정 · 고치지 않은 셀 보존 검사 통과; 매출!D4 | 1 | 4,795 ms | 2 |
+
+Report response was execute with summary; it preserved the original values and did not edit. Modification response was edit then finish; independently reopened output D4 was `SUM(D2:D3)` with no cached result, A2 remained A and D3 remained 300. Recalculation is still Excel's responsibility. No observed blocking prompt defect or prompt tuning based on these runs. Before the runs, the documented primary-file rule in SYSTEM was aligned with P4-2 and explicitly excludes report-only requests from edit. The model's report summary included a numeric comparison before execution despite the existing advice not to do that; it was correct for this fixture but should not be taken as a correctness guarantee.
+
+Validation: product test:electron 61 passed / 3 skipped suites, 620 passed / 6 skipped tests; typecheck:electron and eslint on all changed TypeScript files passed. Bench Node 22.19.0 typecheck passed; npm test 21/21 passed. Tests cover IPC serialization/results, edit/export timeout, fallback edit-only replay, optional worker application/final replay, report-primary ordering, and bench attachment selection with workbook cell verification. package-lock.json was not staged.
+
+### 수동 GUI 확인 체크리스트
+
+- [ ] 앱에서 보고서 요청 1회: HTML 보고서가 주 파일인지 확인.
+- [ ] 수정 요청 1회: 수정본만 있고 빈 보고서가 없는지, 셀 목록·보존 검사가 보이는지 확인.
+- [ ] 수정본 다운로드·Excel 열기: 원본 유지, 수식 재계산·표시 확인.
+- [ ] 후속 수정 요청 1회("D12도 고쳐줘"): 이전 편집 재생 및 추가 수정 확인.
+- [ ] 두 파일 첨부 후 수정 요청: 입력 파일 하나만 지원한다는 오류 안내 확인.
+- [ ] 큰 워크북 편집 중 UI 반응·취소 및 60초 타임아웃 안내 확인.
