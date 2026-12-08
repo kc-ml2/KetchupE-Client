@@ -26,8 +26,8 @@ function snapshot(book: ExcelJS.Workbook) {
   const cells = new Map<string, unknown>();
   for (const sheet of book.worksheets) sheet.eachRow(row => row.eachCell(cell => {
     // Invalid dates can occur with date-formatted NaN serials; never call toISOString on them.
-    const value = cell.value instanceof Date ? { date: Number.isFinite(cell.value.getTime()) ? cell.value.toISOString() : "invalid" } : cell.value;
-    cells.set(JSON.stringify([sheet.name, cell.address]), cell.type === ExcelJS.ValueType.Formula ? { formula: cell.formula, result: cell.result } : value);
+    const normalize = (value: unknown) => value instanceof Date ? { date: Number.isFinite(value.getTime()) ? value.toISOString() : "invalid" } : value;
+    cells.set(JSON.stringify([sheet.name, cell.address]), cell.type === ExcelJS.ValueType.Formula ? { formula: cell.formula, result: normalize(cell.result) } : normalize(cell.value));
   }));
   return cells;
 }
@@ -54,8 +54,8 @@ export async function applyEdits(bytes: Uint8Array, raw: WorkbookEdit[]) {
   const book = await load(bytes);
   const zip = await JSZip.loadAsync(bytes);
   const read = async (path: string) => { const file = zip.file(path); if (!file) return fail(`XLSX 구성 파일 없음: ${path}`); return file.async("string"); };
-  let workbook = await read("xl/workbook.xml");
-  const sheets = xml(workbook).getElementsByTagNameNS("*", "sheet");
+  const workbook = xml(await read("xl/workbook.xml"));
+  const sheets = workbook.getElementsByTagNameNS("*", "sheet");
   const relations = xml(await read("xl/_rels/workbook.xml.rels")).getElementsByTagNameNS("*", "Relationship");
   const paths = new Map<string, string>();
   for (const sheet of Array.from(sheets)) {
@@ -68,10 +68,10 @@ export async function applyEdits(bytes: Uint8Array, raw: WorkbookEdit[]) {
   for (const name of new Set(edits.map(e => e.sheet))) {
     const path = paths.get(name), sheet = book.getWorksheet(name);
     if (!path || !sheet) fail(`시트가 없습니다: ${name}`);
-    let text = await read(path!);
+    const doc = xml(await read(path!));
     const sheetEdits = edits.filter(e => e.sheet === name);
     // Array/data-table formulas describe a range, not independently editable cells.
-    for (const f of Array.from(xml(text).getElementsByTagNameNS("*", "f"))) {
+    for (const f of Array.from(doc.getElementsByTagNameNS(ns, "f"))) {
       const type = f.getAttribute("t"), ref = f.getAttribute("ref");
       if (!["array", "dataTable"].includes(type ?? "") || !ref) continue;
       const [start, end = start] = ref.toUpperCase().split(":");
@@ -84,70 +84,51 @@ export async function applyEdits(bytes: Uint8Array, raw: WorkbookEdit[]) {
     }
     // Editing a shared master must not orphan its dependents. Expand the entire affected group,
     // preserving each cached value and resolved formula, before replacing any requested cell.
-    const cellPattern = /<c\b[^>]*(?:\/>|>[\s\S]*?<\/c>)/g;
+    const cells = Array.from(doc.getElementsByTagNameNS(ns, "c"));
     const shared = new Set<string>();
-    for (const match of text.matchAll(cellPattern)) {
-      const c = xml(match[0]).documentElement!;
-      const f = c.getElementsByTagName("f")[0];
+    for (const c of cells) {
+      const f = c.getElementsByTagNameNS(ns, "f")[0];
       if (sheetEdits.some(e => e.cell === c.getAttribute("r")) && f?.getAttribute("t") === "shared") shared.add(f.getAttribute("si")!);
       if (sheetEdits.some(e => e.cell === c.getAttribute("r")) && f?.getAttribute("t") === "array") fail("배열 수식은 편집할 수 없습니다.");
     }
-    text = text.replace(cellPattern, rawCell => {
-      const doc = xml(rawCell), c = doc.documentElement!, f = c.getElementsByTagName("f")[0];
-      if (!f || f.getAttribute("t") !== "shared" || !shared.has(f.getAttribute("si")!)) return rawCell;
+    for (const c of cells) {
+      const f = c.getElementsByTagNameNS(ns, "f")[0];
+      if (!f || f.getAttribute("t") !== "shared" || !shared.has(f.getAttribute("si")!)) continue;
       const formula = sheet!.getCell(c.getAttribute("r")!).formula;
       if (!formula) return fail("공유 수식을 해석할 수 없습니다.");
-      const replacement = doc.createElement("f"); replacement.textContent = formula;
+      const replacement = doc.createElementNS(ns, "f"); replacement.textContent = formula;
       c.replaceChild(replacement, f);
-      return serialize(c);
-    });
-    for (const edit of sheetEdits) {
-      let found = false;
-      const replacement = (rawCell?: string) => {
-        const doc = xml(rawCell ?? `<c r="${edit.cell}"/>`), c = doc.documentElement!;
-        for (const child of Array.from(c.childNodes)) if (["v", "f", "is"].includes(child.localName ?? "")) c.removeChild(child);
-        c.removeAttribute("t");
-        const append = (tag: string, value: string) => { const node = doc.createElement(tag); node.textContent = value; c.appendChild(node); return node; };
-        if (typeof edit.value === "object") append("f", edit.value.formula.slice(1));
-        else if (typeof edit.value === "string") {
-          c.setAttribute("t", "inlineStr"); const inline = append("is", ""), t = doc.createElement("t"); t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve"); t.textContent = edit.value; inline.appendChild(t);
-        } else { if (typeof edit.value === "boolean") c.setAttribute("t", "b"); append("v", typeof edit.value === "boolean" ? String(Number(edit.value)) : String(edit.value)); }
-        return serialize(c);
-      };
-      text = text.replace(cellPattern, rawCell => {
-        if (xml(rawCell).documentElement!.getAttribute("r") !== edit.cell) return rawCell;
-        found = true; return replacement(rawCell);
-      });
-      if (found) continue;
-      const rowNumber = Number(edit.cell.match(/[0-9]+$/)![0]);
-      const rowPattern = /<row\b[^>]*(?:\/>|>[\s\S]*?<\/row>)/g;
-      let rowFound = false;
-      text = text.replace(rowPattern, rawRow => {
-        if (Number(xml(rawRow).documentElement!.getAttribute("r")) !== rowNumber) return rawRow;
-        rowFound = true;
-        const next = [...rawRow.matchAll(cellPattern)].find(match => column(xml(match[0]).documentElement!.getAttribute("r")!) > column(edit.cell));
-        if (next) return rawRow.slice(0, next.index) + replacement() + rawRow.slice(next.index);
-        return rawRow.endsWith("/>") ? rawRow.slice(0, -2) + ">" + replacement() + "</row>" : rawRow.replace("</row>", replacement() + "</row>");
-      });
-      if (!rowFound) {
-        const newRow = `<row r="${rowNumber}">${replacement()}</row>`;
-        let inserted = false;
-        text = text.replace(rowPattern, rawRow => {
-          if (!inserted && Number(xml(rawRow).documentElement!.getAttribute("r")) > rowNumber) { inserted = true; return newRow + rawRow; }
-          return rawRow;
-        });
-        if (!inserted) {
-          if (text.includes("</sheetData>")) text = text.replace("</sheetData>", newRow + "</sheetData>");
-          else if (/<sheetData\b[^>]*\/>/.test(text)) text = text.replace(/<sheetData\b[^>]*\/>/, `<sheetData>${newRow}</sheetData>`);
-          else fail("sheetData가 없습니다.");
-        }
-      }
     }
-    zip.file(path!, text);
+    const data = doc.getElementsByTagNameNS(ns, "sheetData")[0];
+    if (!data) fail("sheetData가 없습니다.");
+    for (const edit of sheetEdits) {
+      let c = cells.find(cell => cell.getAttribute("r") === edit.cell);
+      if (!c) {
+        const rowNumber = Number(edit.cell.match(/[0-9]+$/)![0]);
+        const rows = Array.from(data.getElementsByTagNameNS(ns, "row"));
+        let row = rows.find(r => Number(r.getAttribute("r")) === rowNumber);
+        if (!row) {
+          row = doc.createElementNS(ns, "row"); row.setAttribute("r", String(rowNumber));
+          data.insertBefore(row, rows.find(r => Number(r.getAttribute("r")) > rowNumber) ?? null);
+        }
+        c = doc.createElementNS(ns, "c"); c.setAttribute("r", edit.cell);
+        row.insertBefore(c, Array.from(row.getElementsByTagNameNS(ns, "c")).find(cell => column(cell.getAttribute("r")!) > column(edit.cell)) ?? null);
+        cells.push(c);
+      }
+      for (const child of Array.from(c.childNodes)) if (["v", "f", "is"].includes(child.localName ?? "")) c.removeChild(child);
+      c.removeAttribute("t");
+      const append = (tag: string, value: string) => { const node = doc.createElementNS(ns, tag); node.textContent = value; c.appendChild(node); return node; };
+      if (typeof edit.value === "object") append("f", edit.value.formula.slice(1));
+      else if (typeof edit.value === "string") {
+        c.setAttribute("t", "inlineStr"); const inline = append("is", ""), t = doc.createElementNS(ns, "t"); t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve"); t.textContent = edit.value; inline.appendChild(t);
+      } else { if (typeof edit.value === "boolean") c.setAttribute("t", "b"); append("v", typeof edit.value === "boolean" ? String(Number(edit.value)) : String(edit.value)); }
+    }
+    zip.file(path!, serialize(doc));
   }
-  if (/<calcPr\b[^>]*(?:\/>|>[\s\S]*?<\/calcPr>)/.test(workbook)) workbook = workbook.replace(/<calcPr\b[^>]*(?:\/>|>[\s\S]*?<\/calcPr>)/, raw => { const c = xml(raw).documentElement!; c.setAttribute("fullCalcOnLoad", "1"); return serialize(c); });
-  else workbook = workbook.replace("</workbook>", `<calcPr xmlns="${ns}" fullCalcOnLoad="1"/></workbook>`);
-  zip.file("xl/workbook.xml", workbook);
+  let calc = workbook.getElementsByTagNameNS(ns, "calcPr")[0];
+  if (!calc) { calc = workbook.createElementNS(ns, "calcPr"); workbook.documentElement!.appendChild(calc); }
+  calc.setAttribute("fullCalcOnLoad", "1");
+  zip.file("xl/workbook.xml", serialize(workbook));
   const output = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
   const check = await checkPreservation(bytes, output, edits);
   return { bytes: output, applied: edits, check };

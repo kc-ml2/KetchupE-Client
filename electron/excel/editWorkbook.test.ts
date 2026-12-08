@@ -28,6 +28,35 @@ it("patches primitive values and formulas, inserts sorted cells/rows, and retain
   expect(await b.file("xl/workbook.xml")!.async("string")).toContain('fullCalcOnLoad="1"');
   expect(await b.file("xl/worksheets/sheet1.xml")!.async("string")).toMatch(/r="A1"[\s\S]*r="B1"[\s\S]*r="C1"[\s\S]*r="D1"/);
 });
+it("patches LibreOffice-style rows with hundreds of self-closing cells without fragment parsing", async () => {
+  const zip = await JSZip.loadAsync(await fixture());
+  const rows = Array.from({ length: 300 }, (_, i) => `<row r="${i + 4}" customFormat="false" ht="15.75" customHeight="false"><c r="A${i + 4}" s="1"/><c r="B${i + 4}" t="n"><v>7</v></c><c r="C${i + 4}" s="1"/></row>`).join("");
+  zip.file("xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1" customFormat="false" ht="15.75"><c r="A1" s="1"/><c r="C1" t="n"><f aca="false">1+2</f><v>3</v></c></row><row r="3"/>${rows}</sheetData></worksheet>`);
+  const before = await zip.generateAsync({ type: "uint8array" });
+  const edits = [{ sheet: "Model", cell: "A1", value: 1 }, { sheet: "Model", cell: "B1", value: { formula: "=1+1" } }, { sheet: "Model", cell: "A2", value: 2 }, { sheet: "Model", cell: "A3", value: 3 }, { sheet: "Model", cell: "B4", value: 8 }];
+  const result = await applyEdits(before, edits), sheet = (await load(result.bytes)).getWorksheet("Model")!;
+  expect(result.check.passed).toBe(true);
+  expect(sheet.getCell("A1").value).toBe(1); expect(sheet.getCell("A1").numFmt).toBe("0.00");
+  expect(sheet.getCell("B1").formula).toBe("1+1"); expect(sheet.getCell("A2").value).toBe(2);
+  expect(sheet.getCell("A3").value).toBe(3); expect(sheet.getCell("B4").value).toBe(8);
+  expect(sheet.getCell("C1").formula).toBe("1+2"); expect(sheet.getCell("B303").value).toBe(7);
+  const output = await JSZip.loadAsync(result.bytes);
+  expect(await output.file("xl/worksheets/sheet1.xml")!.async("string")).toContain('aca="false"');
+});
+it("normalizes invalid date-formatted formula caches in the preservation gate", async () => {
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet("Model");
+  sheet.getCell("A1").value = { formula: 'TEXT(1,"0")', result: "text" };
+  sheet.getCell("A1").numFmt = "yyyy-mm-dd";
+  const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  expect((await checkPreservation(bytes, bytes, [])).passed).toBe(true);
+  expect((await applyEdits(bytes, [{ sheet: "Model", cell: "B1", value: 1 }])).check.passed).toBe(true);
+});
+it("rejects DOCTYPE declarations", async () => {
+  const zip = await JSZip.loadAsync(await fixture());
+  const text = await zip.file("xl/workbook.xml")!.async("string");
+  zip.file("xl/workbook.xml", text.replace("<workbook", '<!DOCTYPE workbook><workbook'));
+  await expect(applyEdits(await zip.generateAsync({ type: "uint8array" }), [{ sheet: "Model", cell: "A1", value: 1 }])).rejects.toThrow("DOCTYPE");
+});
 it("expands a shared formula group before replacing its master", async () => {
   const book = new ExcelJS.Workbook(), sheet = book.addWorksheet("Model");
   sheet.getCell("A1").value = 3; sheet.getCell("A2").value = 4;

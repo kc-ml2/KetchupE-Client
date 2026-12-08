@@ -4,9 +4,9 @@
 
 `editWorkbook.ts` patches XLSX XML, not an ExcelJS save round trip. `applyEdits(bytes, edits)` returns bytes, normalized applied edits, and a preservation check, or throws without publishing a file. Only one input workbook is supported. `edit` plans contain `sheet`, `reason`, and an array of `{cell,value}`; values are finite numbers, strings, booleans, or `{formula:"=..."}`. Addresses are case-insensitive single A1 cells within Excel bounds.
 
-Workbook relationships resolve sheet names to XML paths. Existing cell attributes/styles remain, while only value/formula/inline-string children and the value type change. New cells/rows are ordered; untouched XML fragments and ZIP entry contents remain intact. Strings use inline strings with whitespace preservation. Formulas omit caches; calcPr retains its attributes and gains fullCalcOnLoad. Editing a shared-formula member first expands its whole group to equivalent ordinary formulas, preserving dependent caches. Merged cells and array/data-table formula ranges are rejected; formatting, ranges and charts are not editable.
+Workbook relationships resolve sheet names to XML paths. Existing cell attributes/styles remain, while only value/formula/inline-string children and the value type change. New cells/rows are ordered; changed worksheets are serialized as complete namespace-aware DOM documents, while untouched ZIP entry contents remain intact. Strings use inline strings with whitespace preservation. Formulas omit caches; calcPr retains its attributes and gains fullCalcOnLoad. Editing a shared-formula member first expands its whole group to equivalent ordinary formulas, preserving dependent caches. Merged cells and array/data-table formula ranges are rejected; formatting, ranges and charts are not editable.
 
-Independent ExcelJS loads compare every non-target cell value and resolved formula, including cached results and invalid-Date guards. Any collateral difference rejects the step. This is not a recalculation or business-correctness guarantee; unsupported XML/ExcelJS constructs fail closed. Namespace-prefixed sheetData/cell elements are not supported yet. Existing worksheet dimension metadata is retained; ExcelJS reads inserted cells independently of that metadata.
+Independent ExcelJS loads compare every non-target cell value and resolved formula, including cached results and invalid-Date guards. Any collateral difference rejects the step. This is not a recalculation or business-correctness guarantee; unsupported XML/ExcelJS constructs fail closed. Sheet elements are located by namespace rather than textual tag spelling. Existing worksheet dimension metadata is retained; ExcelJS reads inserted cells independently of that metadata.
 
 Limits: 200 edits per step, 12 cumulative steps, existing 5MB file limit and 24-turn budget. These bound repeated XML parsing/comparison and checkpoint growth; a conservative 800KB edit-state guard complements the existing 850KB checkpoint cap. Checkpoints retain ordered applied edit lists, never workbook bytes. Replay re-applies each step to the original fingerprint-matched source. `inspect` remains original-only; edit replies report applied cells and preservation status.
 
@@ -338,3 +338,56 @@ Validation: product test:electron 61 passed / 3 skipped suites, 620 passed / 6 s
 - [ ] 후속 수정 요청 1회("D12도 고쳐줘"): 이전 편집 재생 및 추가 수정 확인.
 - [ ] 두 파일 첨부 후 수정 요청: 입력 파일 하나만 지원한다는 오류 안내 확인.
 - [ ] 큰 워크북 편집 중 UI 반응·취소 및 60초 타임아웃 안내 확인.
+
+## P4-3 XML patch smoke (247 real SSB2 inputs)
+
+Replaced regex fragment parsing with whole-document DOM cell/row editing and workbook calcPr updates. LibreOffice self-closing cells no longer consume adjacent rows. debugging-01-01, Ex 1 - LBO!A1=1 passes (3,846 non-target cells compared). Styles, shared-formula expansion, merged/array/data-table refusal, DOCTYPE refusal and untouched ZIP entry contents retain their contracts.
+
+Read-only input transfer: one tar from ml2-gamma, 247 files in /tmp/ssb2-inputs; no dataset committed. Script /tmp/p43-smoke.mjs and results /tmp/p43-smoke.json remain temporary. Each attempt starts from original bytes, applies one edit, runs independent preservation checking, then reopens with ExcelJS. Numeric target: first non-merged empty cell on first sheet. Formula target (=1+1): first populated cell of another populated sheet, falling back to the same sheet for 68 inputs without another populated sheet; those 68 do not establish cross-sheet coverage. No model calls or recalculation.
+
+| Attempt (247 each) | Success | Expected merged rejection | LIMIT (>5MB) | Other failures |
+|---|---:|---:|---:|---:|
+| Blank cell numeric edit | 237 | 0 | 10 | 0 |
+| Existing cell formula edit | 223 | 14 | 10 | 0 |
+| Total (494 attempts) | 460 | 14 | 20 | 0 |
+
+Per workbook: 223 pass both edits; 14 pass numeric and correctly refuse merged formula targets; 10 exceed the existing size contract on both attempts. No XML errors, array/data-table rejections or preservation failures remain. Initial smoke exposed 33 false preservation failures even for identical bytes: formula results can contain Invalid Date, which deep equality treats as unequal. Cached formula dates now use the existing ordinary-value date normalization, with a regression test. Formula/value comparisons are otherwise unchanged; size limits and merged-cell policy are unchanged.
+
+Validation: 623 tests passed / 6 skipped, 61 suites passed / 3 skipped; typecheck:electron and eslint on both changed TypeScript files passed. Three regression tests added: dense self-closing LibreOffice-style rows with replacement/insertion, invalid formula-date caches, and DOCTYPE refusal.
+
+| Input | Attempt | Target | Non-success reason |
+|---|---|---|---|
+| debugging-01-01 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-02 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-03 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-04 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-05 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-06 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-07 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-08 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-09 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-01-10 | formula | Ex 2 - Valuation Bridge!B2 | Expected merged rejection |
+| debugging-10-01 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-01 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-02 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-02 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-03 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-03 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-04 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-04 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-05 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-05 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-06 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-06 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-07 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-07 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-08 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-08 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-09 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-09 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| debugging-10-10 | blank | ANALYSIS -->!A1 | LIMIT: input exceeds 5MB |
+| debugging-10-10 | formula | Model!B2 | LIMIT: input exceeds 5MB |
+| financial-model-04-01 | formula | Final Output!G5 | Expected merged rejection |
+| financial-model-04-02 | formula | Final Output!G5 | Expected merged rejection |
+| financial-model-04-03 | formula | Final Output!G5 | Expected merged rejection |
+| financial-model-04-04 | formula | Final Output!G5 | Expected merged rejection |
