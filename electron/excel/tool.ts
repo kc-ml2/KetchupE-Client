@@ -152,7 +152,7 @@ request는 원래 요청, revision은 최신 수정 요청이다. clarifications
 가능한 응답:
 1. {"kind":"inspect","fileId":"file1","sheet":"실제 시트명","query":"항목명 또는 동의어","startRow":230,"endRow":260,"startColumn":8,"endColumn":12}. query는 빈 문자열도 가능하며 시트 전체 문자열·숫자·날짜 검색이다. 나머지 범위는 선택값. 최대 80행·50열을 읽는다. 기본 40행, A열부터 50열. 위치는 outline·검색에서 직접 찾는다.
 2. {"kind":"execute","title":"제목","summary":"선택: 단순 요청이면 결과 요약","sections":[],"format":"html","formats":["html","xlsx"],"layout":"report","inputs":[{"fileId":"file1","sheet":"실제 시트명","rangeId":"실험표","headerRow":1,"headerStartRow":1,"firstDataRow":2,"lastDataRow":100,"allowCellErrors":false,"columns":[{"index":1,"name":"실제 헤더","key":"c1"}]}],"steps":["단계"],"assumptions":["기준"],"code":"JavaScript 함수 본문"}.
-편집 요청(파일 수정·모델 완성)은 {"kind":"edit","sheet":"실제 시트명","reason":"수정 이유","edits":[{"cell":"D12","value":{"formula":"=D10*D11"}}]}을 사용한다. 입력 파일 하나만 지원한다. 셀 주소는 범위가 아닌 A1 형식이며 숫자·문자열·불리언 또는 =로 시작하는 formula를 쓴다. 한 번에 최대 200셀, 최대 12스텝으로 여러 셀을 함께 고친다. 원본은 유지하고 수정 사본을 반환한다. inspect는 원본을 읽으므로 edit 응답의 적용 목록을 참고한다. edit 후에는 execute 없이 finish할 수 있다. XLSX를 자동 추가하고 보고서는 요청 형식으로 별첨한다.
+편집 요청(파일 수정·모델 완성)은 {"kind":"edit","sheet":"실제 시트명","reason":"수정 이유","edits":[{"cell":"D12","value":{"formula":"=D10*D11"}}]}을 사용한다. 입력 파일 하나만 지원한다. 셀 주소는 범위가 아닌 A1 형식이며 숫자·문자열·불리언 또는 =로 시작하는 formula를 쓴다. 한 번에 최대 200셀, 최대 12스텝으로 여러 셀을 함께 고친다. 원본은 유지하고 수정 사본을 반환한다. inspect는 원본을 읽으므로 edit 응답의 적용 목록을 참고한다. edit 후에는 execute 없이 finish할 수 있다. 편집만 하면 수정 XLSX만 반환한다. execute·chart 분석도 있으면 보고서가 주 파일이고 수정 XLSX는 별첨이다. 보고서 요청에는 edit을 쓰지 않는다.
 3. {"kind":"inspect_result","table":0,"startRow":1,"endRow":40}. 계산된 표의 1부터 시작하는 최대 80행을 더 읽는다.
 4. {"kind":"finish","summary":"검토한 결과 요약","sections":[{"title":"주간 실험 결과","text":"요청에 맞는 상세 보고 내용"}]}. 마지막 계산 결과를 검토한 뒤에만 사용한다. 형식·계산 기준을 수정해야 하면 먼저 execute한다.
 5. {"kind":"ask","reason":"criteria","question":"남은 업무 의미 또는 기준에 대한 구체적인 질문"}. reason은 criteria(단위·변환·감소량·통화·포함/제외 등 결과 수치를 바꾸는 기준), candidates(같은 이름이지만 의미·단위가 다른 후보, 또는 사용자가 지정한 열·시트가 파일에 없음), sheets(요청에 시트가 없고 그릴 후보 시트가 2개 이상: 시트별로 각각·한 그림에 겹쳐서·특정 시트 중 무엇인지), aggregation(요청에 집계 방식이 없고 같은 범주에 여러 행이 있어 평균·합계·건수 등이 결과를 바꿈), dataLoss(한도·형식 제약 때문에 요청한 데이터 일부를 빼야만 함), location(행·위치를 못 찾음) 중 하나를 정직하게 고른다. 출력 형식(format)과 진행·생성 승인(confirmation)은 묻지 않는다. 행 번호·셀 주소를 사용자에게 요구하지 않는다. 동명이거나 의미가 다른 후보면 후보를 설명하고 선택을 묻는다. 출력 형식이 없으면 묻지 말고 html로 만든다(그래프 PNG 미리보기는 자동으로 붙는다).
@@ -195,7 +195,7 @@ latestInstruction은 이번 제출의 변경으로 과거 답변보다 우선한
 
 export function createExcelTool(deps: ExcelDependencies): BusinessTool {
   const finish = async (
-    report: Report,
+    report: Report | undefined,
     format: OutputFormat,
     signal: AbortSignal,
     io: ExcelJobs,
@@ -204,6 +204,20 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
     onTrace?: (event: BusinessTrace) => void,
     editInputs?: WorkbookInput[],
   ): Promise<ToolResult> => {
+    if (!report) {
+      if (!state?.editSteps?.length || editInputs?.length !== 1) throw new Error("편집 재생에는 원본 파일 하나와 편집 목록이 필요합니다.");
+      let bytes = editInputs[0].bytes;
+      for (const edits of state.editSteps) bytes = (await (io.edit ? io.edit(bytes, edits, signal) : applyEdits(bytes, edits))).bytes;
+      signal.throwIfAborted();
+      const cells = [...new Set(state.editSteps.flat().map(e => `${e.sheet}!${e.cell}`))];
+      return {
+        status: "completed",
+        summary: `${cells.length}셀 수정 · 고치지 않은 셀 보존 검사 통과\n${cells.slice(0, 10).join(", ")}${cells.length > 10 ? ` 외 ${cells.length - 10}셀` : ""}`,
+        file: { name: `${fileStem(editInputs[0].name.replace(/\.xlsx$/i, ""))}-수정.xlsx`, bytes },
+        checks: [{ name: "고치지 않은 셀 보존", passed: true }],
+        checkpoint: { excelState: savedState(state), clarifications },
+      };
+    }
     report = { ...report, view: state?.view ?? report.view };
     validateView(report);
     const { plan, sources, summary, sections, createdAt } = report;
@@ -245,7 +259,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
         if (editInputs?.length !== 1) throw new Error("편집 재생에는 원본 파일 하나가 필요합니다.");
         let bytes = editInputs[0].bytes;
         for (const edits of state.editSteps) bytes = (await (io.edit ? io.edit(bytes, edits, signal) : applyEdits(bytes, edits))).bytes;
-        outputs.unshift({ name: `${fileStem(editInputs[0].name.replace(/\.xlsx$/i, ""))}-수정.xlsx`, bytes });
+        outputs.push({ name: `${fileStem(editInputs[0].name.replace(/\.xlsx$/i, ""))}-수정.xlsx`, bytes });
       }
       onTrace?.({ phase: "export", durationMs: Date.now() - started, outputBytes: outputs.reduce((size, file) => size + file.bytes.length, 0) });
       return {
@@ -660,11 +674,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
         }
         if (next.kind === "finish") {
           if (!state.latest && state.editSteps?.length) {
-            const format = selectedFormat ?? "xlsx";
-            state.latest = {
-              plan: { kind: "execute", title: "워크북 편집 보고서", format, inputs: [], steps: ["원본 셀 편집"], assumptions: [], code: "" },
-              analysis: { result: { tables: [], excluded: [], notes: ["고치지 않은 셀 보존 검사 통과"], chart: null }, rowCount: 0, blankRows: 0, rowSources: {} },
-            };
+            return finish(undefined, "xlsx", signal, io, state, clarifications, onTrace, inputs);
           }
           if (!state.latest)
             throw new Error(
@@ -867,7 +877,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
       },
     ],
     initialQuestion:
-      "어떤 엑셀로 무슨 작업을 할까요? 입력창의 📎 버튼으로 파일을 첨부하고 원하는 작업을 적어 주세요. 여러 파일·시트를 함께 비교하거나 합칠 수 있고, 결과는 PDF·HTML·엑셀·PNG·PPTX로 만들 수 있습니다. 원본은 변경하지 않습니다.",
+      "어떤 엑셀로 무슨 작업을 할까요? 입력창의 📎 버튼으로 파일을 첨부하고 원하는 작업을 적어 주세요. 여러 파일·시트를 함께 비교하거나 합칠 수 있고, 결과는 PDF·HTML·엑셀·PNG·PPTX로 만들 수 있습니다. 원본은 그대로 두고 수정 사본을 만들어 드립니다.",
     validateOutput: async (file) => {
       const bytes = Buffer.from(file.bytes);
       if (

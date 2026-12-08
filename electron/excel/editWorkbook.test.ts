@@ -56,7 +56,21 @@ it("rejects unknown sheets, limits and collateral changes", async () => {
   const changed = await applyEdits(bytes, [{ sheet: "Model", cell: "C1", value: 0 }]);
   await expect(checkPreservation(bytes, changed.bytes, [{ sheet: "Model", cell: "A1", value: 1 }])).rejects.toThrow("보존 검사 실패");
 });
-it.each(["xlsx", "pdf"])("inspect → edit → finish publishes the edited source with %s report and replays checkpoint edits", async format => {
+it("keeps the analysis report primary and uses the edit job for application and replay", async () => {
+  const edit = vi.fn((bytes: Uint8Array, edits: Parameters<typeof applyEdits>[1]) => applyEdits(bytes, edits));
+  const complete = vi.fn()
+    .mockResolvedValueOnce(JSON.stringify({ kind: "edit", sheet: "Model", reason: "fix", edits: [{ cell: "A1", value: 99 }] }))
+    .mockResolvedValueOnce(JSON.stringify({ kind: "execute", title: "Report", format: "html", inputs: [{ fileId: "file1", sheet: "Model", headerRow: 0, firstDataRow: 1, lastDataRow: 1, columns: [{ index: 1, name: "", key: "x" }] }], steps: ["Read"], assumptions: [], code: "return {};", summary: "Checked" }));
+  const tool = createExcelTool({ complete, edit, profile: bytes => profileWorkbook(bytes), analyze: async () => ({ result: { tables: [{ title: "Table", columns: ["Value"], rows: [{ cells: [1], sourceRows: [1] }] }], excluded: [], notes: [], chart: null }, rowCount: 1, blankRows: 0, rowSources: {} }), export: async () => Buffer.from("report"), pdf: vi.fn() });
+  const result = await tool.execute({ files: { source: [{ bytes: await fixture(), fingerprint: "a".repeat(64), name: "input.xlsx" }] }, values: { request: "수정하고 보고서 작성" }, checkpoint: {}, signal: new AbortController().signal });
+  expect(result.status).toBe("completed");
+  if (result.status !== "completed") throw new Error(JSON.stringify(result));
+  expect(result.file.name).toBe("Report.html");
+  expect(result.additionalFiles?.map(file => file.name)).toEqual(["input-수정.xlsx"]);
+  expect(edit).toHaveBeenCalledTimes(2);
+  expect((await load(result.additionalFiles![0].bytes)).getWorksheet("Model")!.getCell("A1").value).toBe(99);
+});
+it.each(["xlsx", "pdf"])("inspect → edit → finish publishes only the edited source despite %s format and replays checkpoint edits", async format => {
   const complete = vi.fn().mockResolvedValueOnce(JSON.stringify({ kind: "inspect", fileId: "file1", sheet: "Model", query: "", startRow: 1, endRow: 3 }))
     .mockResolvedValueOnce(JSON.stringify({ kind: "edit", sheet: "Model", reason: "fix", edits: [{ cell: "A1", value: 99 }] }))
     .mockResolvedValue(JSON.stringify({ kind: "finish", summary: "모델 수정 완료" }));
@@ -68,7 +82,8 @@ it.each(["xlsx", "pdf"])("inspect → edit → finish publishes the edited sourc
   expect(result.file.name).toBe("input-수정.xlsx");
   expect((await load(result.file.bytes)).getWorksheet("Model")!.getCell("A1").value).toBe(99);
   expect((await load(result.file.bytes)).getWorksheet("Model")!.getCell("C1").value).toBe("unchanged");
-  expect(result.additionalFiles?.[0].name).toContain(`.${format}`);
+  expect(result.additionalFiles).toBeUndefined();
+  expect(result.summary).toBe("1셀 수정 · 고치지 않은 셀 보존 검사 통과\nModel!A1");
   expect(result.checks).toContainEqual({ name: "고치지 않은 셀 보존", passed: true });
   expect(result.checkpoint).toMatchObject({ excelState: { editSteps: [[{ sheet: "Model", cell: "A1", value: 99 }]] } });
   const replay = await tool.execute({ ...input, checkpoint: result.checkpoint!, changedKeys: [] });
