@@ -1,5 +1,5 @@
 // Document-authoring flow ported from the MARU LangGraph doc graph, without LangGraph:
-//   classify → find references (local templates + MARU-stored documents) → decision model recommends
+//   classify → find references (MARU-stored documents) → decision model recommends
 //   → awaiting_anchor_choice whenever any reference was found (card or chat) → ground → draft → [awaiting_edit ⇄ apply op / chat turn] → finalize
 // One canvas session is one Run (kind = "canvas"); pauses are run.waiting_user events, like ASK in the harness.
 // While it waits, a chat message is read by one model turn (./turn.ts), the same pattern as a waiting daily_cash card:
@@ -10,6 +10,7 @@ import type { AnchorCandidate, AnchorChoiceResumeContent, CanvasAtomicEditOp, Ca
 import type { ContractCanvas } from "../../../src/app-types/Canvas.types.ts";
 import { AgentError, LIMITS, type ExternalDocumentRef, type PolicyProfile } from "../contracts.ts";
 import { picksFrom, type DecideChoice } from "../decision.ts";
+import { messageOf } from "../../errors.ts";
 import { SUPPORTED_EXTENSIONS } from "../fileTypes.ts";
 import type { ModelClient } from "../modelClient.ts";
 import { appendMessage, findOpenRun, getRun, getThread, setRunStatus } from "../store.ts";
@@ -361,7 +362,7 @@ export class CanvasFlow {
     this.controllers.set(runId, controller);
     const done = work(controller.signal)
       .catch((error: unknown) => {
-        const failure = error instanceof AgentError ? error : new AgentError("INTERNAL", error instanceof Error ? error.message : String(error));
+        const failure = error instanceof AgentError ? error : new AgentError("INTERNAL", messageOf(error));
         const status: RunStatus = failure.code === "CANCELLED" ? "cancelled" : "failed";
         setRunStatus(this.options.db, runId, status, failure.code);
         new TraceWriter(this.options.db, runId).record("run.failed", "runtime", { code: failure.code, message: failure.message });
@@ -722,7 +723,7 @@ export class CanvasFlow {
       }
     } catch (error) {
       if (error instanceof AgentError && error.code === "CANCELLED") throw error;
-      return { changed: false, error: `편집 처리 오류: ${error instanceof Error ? error.message : String(error)}` };
+      return { changed: false, error: `편집 처리 오류: ${messageOf(error)}` };
     }
   }
 

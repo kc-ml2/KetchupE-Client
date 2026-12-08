@@ -1,4 +1,4 @@
-// Loads optional model aliases and service settings; LiteLLM/MARU credentials come from login.
+// Loads optional service settings; model/MARU credentials default to the authenticated account.
 // Vite's own env loading only
 // exposes VITE_-prefixed vars to the renderer bundle, it never touches process.env for the main process.
 import "dotenv/config";

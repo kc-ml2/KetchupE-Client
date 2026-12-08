@@ -21,7 +21,6 @@ function setup(openRun: Awaited<ReturnType<KetchupEAgentAPI["openRun"]>> = null)
   const listeners = new Set<(event: AgentStreamEvent) => void>();
   const api = {
     getWorkspace: vi.fn().mockResolvedValue({ memoryEnabled: true }),
-    getModelSettings: vi.fn().mockResolvedValue({ configurable: false }),
     listThreads: vi.fn().mockResolvedValue([]),
     listMemories: vi.fn().mockResolvedValue([]),
     listBusinessArtifacts: vi.fn().mockResolvedValue([]),

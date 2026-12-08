@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { z } from "zod";
 import type { ExtractionPreview, SourceMapping, SourceValueType, WorkbookOverview } from "../../src/app-types/WorkSource.types.ts";
+import { messageOf } from "../errors.ts";
 
 const rowNumber = z.number().int().min(1).max(100000);
 export const mappingSchema = z.object({
@@ -151,7 +152,7 @@ export function extractRows(workbook: ExcelJS.Workbook, fingerprint: string, inp
         if (column.type === "text" && typeof cell.value === "number" && cell.numFmt && !["General", "0"].includes(cell.numFmt)) throw new Error("숫자 서식이 적용된 식별자입니다. 앞자리 0 등을 보존한 문자 자료로 확인해 주세요.");
         values[column.field] = convert(cell.value, column.type);
         cells[column.field] = cell.address;
-      } catch (error) { invalid = true; issue(rowNumber, column.field, error instanceof Error ? error.message : String(error)); }
+      } catch (error) { invalid = true; issue(rowNumber, column.field, messageOf(error)); }
     };
     columns.filter((column) => filterFields.has(column.field)).forEach(read);
     if (invalid) continue;

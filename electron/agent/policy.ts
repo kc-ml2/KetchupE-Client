@@ -10,7 +10,8 @@ export const DEFAULT_POLICY_PROFILE: PolicyProfile = {
   version: POLICY_VERSION,
   strategy: "llm",
   allowedActions: [...POLICY_ACTIONS],
-  modelAlias: process.env.LITELLM_MODEL_ALIAS ?? "default",
+  /** Replaced by the runtime's fixed generation model; this value only identifies test fixtures. */
+  modelAlias: "fixture",
   promptVersion: POLICY_PROMPT_VERSION,
   maxSteps: 6,
   maxModelCalls: 8,

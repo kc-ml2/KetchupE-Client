@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { SelectiveWorkbook } from "../../work/selectiveWorkbook.ts";
+import { messageOf } from "../../errors.ts";
 
 export class LibreOfficeExportError extends Error {}
 
@@ -238,6 +239,6 @@ export async function exportWithLibreOffice(input: string, sheet: string, pdf: s
     if (operation === "calculate") await rename(output, input);
   } catch (error) {
     signal.throwIfAborted();
-    throw new LibreOfficeExportError(`LibreOffice 재계산·출력에 실패했습니다. ${error instanceof Error ? error.message : String(error)}`);
+    throw new LibreOfficeExportError(`LibreOffice 재계산·출력에 실패했습니다. ${messageOf(error)}`);
   } finally { await rm(profile, { recursive: true, force: true }); }
 }

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { loadWorkbook } from "../work/mapping.ts";
 import { profileInspection } from "./contracts.ts";
 import { guessTable } from "./tableGuess.ts";
+import { messageOf } from "../errors.ts";
 import type { AnalysisPlan, Cell, CellMetadata, InputRow, ProfileInspection, SheetPlan, WorkbookInput, WorkbookProfile } from "./contracts.ts";
 
 // ponytail: last 3 parsed workbooks per worker process; inspect/analyze turns reuse them instead of re-parsing.
@@ -200,7 +201,7 @@ export async function profileWorkbook(bytes: Uint8Array, query = "", inspection?
         if (cell.isMerged) mergedCells[cell.address] = sourceCell(cell).address;
         if (isFormula(cell)) formulaCells.push(cell.address);
         try { const v = value(cell); return typeof v === "string" ? v.slice(0, 120) : v; }
-        catch (error) { issues.push({ address: cell.address, message: error instanceof Error ? error.message : String(error) }); return null; }
+        catch (error) { issues.push({ address: cell.address, message: messageOf(error) }); return null; }
       }),
     }));
     return { name: sheet.name, state: sheet.state, firstColumn, metadata, conditionalFormatting: (sheet as ExcelJS.Worksheet & { conditionalFormattings?: unknown[] }).conditionalFormattings ?? [], rows: sheet.rowCount, columns: sheet.columnCount, outline, search, preview, mergedCells, formulaCells, issues,
@@ -266,7 +267,7 @@ function extractRows(sheets: ExcelJS.Worksheet[], plan: SheetPlan): { rows: Inpu
         if (cell.isMerged) merged.add(sourceCell(cell).address);
       }
       catch (error) {
-        if (!plan.allowCellErrors) throw new Error(`${plan.sheet}!${cell.address}: ${error instanceof Error ? error.message : String(error)}`);
+        if (!plan.allowCellErrors) throw new Error(`${plan.sheet}!${cell.address}: ${messageOf(error)}`);
         values[key] = null;
       }
     }
@@ -306,7 +307,7 @@ export async function readAnalysisInputs(files: WorkbookInput[], plan: AnalysisP
         blankRows += data.blankRows;
         sourceNotes.push(...data.sourceNotes.map(note => `[${file.id}] ${file.name}: ${note}`));
       }
-    } catch (error) { throw new ExcelError(error instanceof ExcelError ? error.code : "CONTRACT", `[${file.id}] ${file.name}: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) { throw new ExcelError(error instanceof ExcelError ? error.code : "CONTRACT", `[${file.id}] ${file.name}: ${messageOf(error)}`); }
   }
   if (JSON.stringify(rows).length > L.inputChars) throw new ExcelError("LIMIT", "전체 분석 데이터의 직렬화 크기 한도를 초과했습니다. 범위나 열을 줄여 주세요.");
   const rowSources = compressSources(rows);

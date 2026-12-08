@@ -8,9 +8,9 @@ KetchupE is an Electron desktop app for local document search, grounded answers,
 
 ```text
 React → email authentication → session-bound preload IPC → request Harness (runtime wires dependencies)
-                            ├─ chat → ChatWorkflow answer / handoff → LiteLLM
-                            ├─ rag → ChatWorkflow → MARU / Trolley / LiteLLM
-                            ├─ doc → CanvasFlow → MARU / LiteLLM
+                            ├─ chat → ChatWorkflow answer / handoff → generation model
+                            ├─ rag → ChatWorkflow → MARU / Trolley / generation model
+                            ├─ doc → CanvasFlow → MARU / generation model
                             ├─ work_sources → WorkSourcesFlow → workbook worker
                             ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                             └─ business tool → BusinessFlow → business worker
@@ -26,7 +26,7 @@ Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 | Harness | Request identity, routing, start/resume/cancel, bounded workflow handoffs | [harness.ts](../electron/agent/harness.ts), [workflows.ts](../electron/agent/workflows.ts) |
 | Tool registry | Approved read-only capability catalog, schema validation and bounded execution | [toolRegistry.ts](../electron/agent/toolRegistry.ts), [discoveryTools.ts](../electron/agent/discoveryTools.ts) |
 | ChatWorkflow / policy | General answers, bounded RAG execution and handoff proposals | [chatWorkflow.ts](../electron/agent/chatWorkflow.ts), [policy.ts](../electron/agent/policy.ts), [contracts.ts](../electron/agent/contracts.ts) |
-| Model client | LiteLLM transport, streaming, usage, cancellation | [modelClient.ts](../electron/agent/modelClient.ts), [liveModelClient.ts](../electron/agent/liveModelClient.ts) |
+| Model service | Fixed generation/decision roles, OpenAI-compatible transport, streaming, usage, cancellation | [modelService.ts](../electron/agent/modelService.ts), [openAiCompatible.ts](../electron/agent/openAiCompatible.ts), [modelClient.ts](../electron/agent/modelClient.ts) |
 | Canvas | Reference selection, drafts, edits, document snapshots | [canvas/flow.ts](../electron/agent/canvas/flow.ts) |
 | Work sources | Local workbook registration, mapping and extraction | [work/](../electron/work/), [workSourcesFlow.ts](../electron/agent/workSourcesFlow.ts) |
 | Business tools | Input cards, checkpoints, worker execution, validated artifacts | [business/](../electron/business/) |
@@ -39,7 +39,7 @@ Email authentication and credential provisioning live in `electron/auth/`; see [
 
 `Workspace → Thread → Run → Message / Step`. A thread has at most one `running` or `waiting_user` run; there is no global execution queue.
 
-- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `llm.config.yaml` selects `decision.default` for existing Clef `/v1/systemone` calls, `generation.default` for all chat API calls (answers, policy, verification, Excel planning), and `generation.document` for Canvas. Missing document overrides use generation.default; unknown keys/categories are errors. Both roles use only broker credentials. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
+- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `llm.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification, Canvas and Excel planning). Each role has independent `baseUrl` and `apiKey` settings; empty values inherit broker credentials. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
 - Replies to a waiting run return to its persisted owner. A running run rejects another start; Canvas uses dedicated edit/resume actions.
 - Waiting state survives restart. Runs interrupted while executing are cancelled at startup, not automatically replayed.
 - Each executor owns cancellation and terminal events. The renderer accepts matching run IDs with increasing event sequence numbers.
@@ -91,7 +91,7 @@ Answers stream provisionally before final citation validation. A valid citation 
 
 - **MARU:** storage browsing, search and authorized document download. Every accessible storage except those turned off by the person (on by default; turned-off ones too when the question mentions MARU) is searched by `search_documents`: the question is reduced to up to three literal keywords, `find_storage` runs per keyword × storage with `include_content`, and about 1,000 characters around the first hit of the best-matching files become citable evidence. MARU matching is literal (ripgrep over files and pre-extracted PDF/Office/HWP text), not semantic. `read_external_document` reads a discovered document's extracted text without downloading it. Opening a citation re-authorizes the exact document, checks HTTPS/origin/size, and caches the file locally. Signed URLs stay out of prompts and trace.
 - **Trolley:** capability checks and Operation listing only. Listing an Operation does not enable its execution.
-- **LiteLLM:** configured model transport. It does not own local state or business calculations.
+- **Model service:** fixed role configuration and OpenAI-compatible transport. It does not own local state or business calculations.
 - **Telemetry:** local SQLite remains authoritative. The outbox retries delivery to the service-owned gateway; desktop builds do not contain Langfuse secrets. Content modes are `ops`, `redacted_eval`, and `internal_full`; redaction is not a guarantee that all personal data is removed. Trolley content is excluded from central telemetry.
 
 Generic read-only MCP tools register through `RuntimeOptions.readOnlyMcpServers` with an explicit application-reviewed allowlist. The policy uses `call_tool` with a namespaced ID and schema-validated arguments; MARU/Trolley discovery uses the same executor. All strategies use model selection when tools are registered, so `always-search` and `gated` no longer skip capability selection based on provider-name keywords. This adds policy model calls relative to those fast paths. On failure, the policy can select another suitable tool within the remaining budget; failed tool IDs are excluded for that run. This is bounded replanning, not guaranteed provider equivalence or remote-write failover.
@@ -100,7 +100,7 @@ Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); server semantic
 
 ## Constraints and unfinished validation
 
-- Local storage does not mean offline operation: selected context reaches LiteLLM and configured telemetry reaches the gateway.
+- Local storage does not mean offline operation: selected context reaches the generation endpoint and configured telemetry reaches the gateway.
 - Workspace IDs and storage on/off switches are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Real broker/MARU group authorization still requires live integration validation.
 - Filesystem artifacts and SQLite are not one atomic transaction. Source hashes do not preserve old source content. A model alias does not pin an immutable model checkpoint.
 - Outbox delivery is at least once; central deduplication is required. Retry count and outbox storage are not globally bounded. No production throughput, latency SLO, or region-failure guarantee has been established.

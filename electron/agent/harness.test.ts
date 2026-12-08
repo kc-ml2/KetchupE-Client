@@ -13,7 +13,6 @@ let db: DatabaseSync;
 let workspaceId: string;
 beforeEach(() => { db = openAgentDb(":memory:"); workspaceId = ensureWorkspace(db).id; });
 afterEach(() => { db.close(); });
-const settings = () => ({ baseURL: "https://example.test", modelAlias: "clef" });
 const input = (text = "hello", mode?: string) => ({ workspaceId, threadId: createThread(db, workspaceId).id, text, mode });
 function workflow(id: string, kind = id, work?: (runId: string) => Promise<void>): AgentWorkflow {
   return { id, kind, description: `${id} task`,
@@ -26,7 +25,7 @@ function workflow(id: string, kind = id, work?: (runId: string) => Promise<void>
   };
 }
 function harness(flows: AgentWorkflow[], extra: Partial<HarnessOptions> = {}) {
-  return new Harness({ db, workflows: flows, route: async () => flows[0].id, routingSettings: settings, ...extra });
+  return new Harness({ db, workflows: flows, route: async () => flows[0].id, routingModel: "clef", ...extra });
 }
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 

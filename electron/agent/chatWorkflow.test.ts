@@ -7,7 +7,7 @@ import { Harness } from "./harness.ts";
 import { WorkflowHandoff } from "./workflows.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
 import { addMemory, confirmMemory, proposeMemory } from "./memory.ts";
-import { createFixtureClient, type FixtureScript } from "./modelClient.ts";
+import { createFixtureClient, type FixtureScript } from "../test/modelClient.ts";
 import { ANSWER_PROMPT_VERSION, DEFAULT_POLICY_PROFILE, buildAnswerMessages, buildPolicyMessages, GENERAL_ANSWER_SYSTEM, ANSWER_SYSTEM, gatedDecision, smallTalkDecision } from "./policy.ts";
 import { ToolRegistry } from "./toolRegistry.ts";
 import { appendMessage, excludedMaruStorages, createThread, deleteThread, ensureWorkspace, getRun, listThreads, loadThread, setCollectionActive } from "./store.ts";
@@ -516,7 +516,7 @@ it("corrects chat to RAG through the real executors with one run, one user messa
     workflows: () => agent.routes(),
     profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, emit: (event) => agent.forward(event),
   });
-  const agent: Harness = new Harness({ db, routingSettings: () => ({ baseURL: "https://test.invalid", modelAlias: "clef" }), route: async () => "chat", emit: (event) => events.push(event),
+  const agent: Harness = new Harness({ db, routingModel: "clef", route: async () => "chat", emit: (event) => events.push(event),
     workflows: [
       { id: "chat", kind: "chat", description: "general", start: (request) => chat.startRun(request, "general"), cancel: async (id) => { chat.cancelRun(id); await chat.drain(id); } },
       { id: "rag", kind: "agent", description: "evidence", start: (request) => chat.startRun(request), resume: (id, text) => chat.resumeRun(id, text), cancel: async (id) => { chat.cancelRun(id); await chat.drain(id); } },

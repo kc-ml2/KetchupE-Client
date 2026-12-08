@@ -62,7 +62,7 @@ export const reduceRunEvent = (current: RunView, event: AgentStreamEvent): RunVi
   }
 };
 
-/** Owns one thread's live run: attach/resume/cancel and the runId+seq-filtered event stream (LiteLLM SSE → text_delta). */
+/** Owns one thread's live run: attach/resume/cancel and the runId+seq-filtered event stream (OpenAI-compatible SSE → text_delta). */
 export const useAgentRun = (api: KetchupEAgentAPI | null, threadId: string | null, onMessagesChanged: () => void) => {
   const [view, setView] = useState<RunView>(initial);
   // Event bookkeeping lives in refs mutated by the listener (never inside a state updater).

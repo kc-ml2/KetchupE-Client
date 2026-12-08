@@ -1,4 +1,5 @@
 import { WorkflowHandoff, type WorkflowStartInput } from "./workflows.ts";
+import { messageOf } from "../errors.ts";
 import type { WorkflowRoute } from "./router.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
@@ -312,7 +313,7 @@ export class ChatWorkflow {
       }
     } catch (error) {
       if (error instanceof WorkflowHandoff) throw error;
-      const failure = error instanceof AgentError ? error : new AgentError("INTERNAL", error instanceof Error ? error.message : String(error));
+      const failure = error instanceof AgentError ? error : new AgentError("INTERNAL", messageOf(error));
       const status = failure.code === "CANCELLED" ? "cancelled" : "failed";
       setRunStatus(db, run.runId, status, failure.code);
       run.trace.record("run.failed", "runtime", { code: failure.code, message: failure.message, step: run.state.step });

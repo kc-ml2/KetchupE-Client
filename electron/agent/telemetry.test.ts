@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import type { PolicyDecision } from "./contracts.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
-import { createFixtureClient } from "./modelClient.ts";
+import { createFixtureClient } from "../test/modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, DEFAULT_POLICY_PROFILE, POLICY_VARIANTS } from "./policy.ts";
 import { createThread, ensureWorkspace, recordInteraction, createRun, setRunStatus } from "./store.ts";
 import { buildRunTrace, interactionScore, LangfuseExporter, retryAfterMs, traceIdFor } from "./telemetry.ts";

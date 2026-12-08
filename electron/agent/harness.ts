@@ -3,8 +3,7 @@ import type { AgentStreamEvent, StartRunInput, StartRunResult } from "../../src/
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
 import { AgentError } from "./contracts.ts";
 import { selectRoutingContext } from "./context.ts";
-import { routeMessage, type RoutingContext, type WorkflowRoute } from "./router.ts";
-import type { ModelSettings } from "./settings.ts";
+import type { RoutingContext, WorkflowRoute } from "./router.ts";
 import { appendMessage, createRun, findOpenRun, getRun, getRunAction, getThread, setRunStatus } from "./store.ts";
 import { readTrace, TraceWriter } from "./trace.ts";
 import { WorkflowHandoff, type AgentWorkflow, type WorkflowStartInput } from "./workflows.ts";
@@ -15,11 +14,12 @@ type Router = (text: string, routes: readonly WorkflowRoute[], signal: AbortSign
 export type HarnessOptions = {
   db: DatabaseSync;
   workflows: readonly AgentWorkflow[];
-  routingSettings: () => ModelSettings;
+  /** Fixed decision model ID, recorded in routing traces. */
+  routingModel: string;
   authorizeThread?: (threadId: string, signal: AbortSignal) => Promise<void>;
   emit?: (event: AgentStreamEvent) => void;
   onSettled?: (runId: string) => void;
-  route?: Router;
+  route: Router;
 };
 
 /** Owns the entire request, from routing to bounded handoffs; Runtime only supplies dependencies. */
@@ -215,14 +215,14 @@ export class Harness {
     const run = getRun(this.options.db, runId);
     const trace = new TraceWriter(this.options.db, runId);
     const startedAt = Date.now();
-    const modelAlias = this.options.routingSettings().modelAlias;
+    const modelAlias = this.options.routingModel;
     const parentSeq = trace.record("model.started", "policy", { purpose: "routing", modelAlias });
     this.send(runId, "status", { phase: "routing" });
     let choice: string | undefined;
     let code: string | undefined;
     try {
       const context = { ...selectRoutingContext(this.options.db, run.threadId), ...correction };
-      choice = await (this.options.route ?? ((message, routes, requestSignal, routingContext) => routeMessage(this.options.routingSettings(), message, requestSignal, routes, routingContext)))(text, this.routes(), signal, context);
+      choice = await this.options.route(text, this.routes(), signal, context);
       signal.throwIfAborted();
       this.workflow(choice);
       return choice;

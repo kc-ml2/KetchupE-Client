@@ -53,9 +53,6 @@ function agentAPI(sessionId) {
   confirmMemory: (id) => invoke('agent:confirmMemory', id),
   deleteMemory: (id) => invoke('agent:deleteMemory', id),
 
-  getModelSettings: () => invoke('agent:getModelSettings'),
-  listModels: () => invoke('agent:listModels'),
-  testModelConnection: () => invoke('agent:testModelConnection'),
   startCanvas: (input) => invoke('canvas:start', input),
   canvasEdit: (runId, op, displayText) => invoke('canvas:edit', runId, op, displayText),
   canvasAnchorChoice: (runId, choice) => invoke('canvas:anchorChoice', runId, choice),

@@ -10,6 +10,7 @@ import type { BusinessTrace } from "../business/contracts.ts";
 import { EXCEL_LIMITS as LIMITS, ExcelError } from "./limits.ts";
 import { clarificationState, readClarifications, selectedOption } from "./clarifications.ts";
 import { compileChart, mergeChartRequest, preflight, tgaAnnotations } from "./chartPlan.ts";
+import { messageOf } from "../errors.ts";
 import type { BusinessTool, ToolResult } from "../business/contracts.ts";
 import type {
   Analysis,
@@ -268,7 +269,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
       return {
         status: "needs_input",
         replaceFields: true,
-        question: `${reportPreview(report)}\n\n파일 생성 실패: ${error instanceof Error ? error.message : String(error)}\n분석 계획은 보관했습니다. 출력 형식을 선택하면 원본을 확인해 다시 생성합니다.`,
+        question: `${reportPreview(report)}\n\n파일 생성 실패: ${messageOf(error)}\n분석 계획은 보관했습니다. 출력 형식을 선택하면 원본을 확인해 다시 생성합니다.`,
         fields: [
           {
             key: "exportFormat",
@@ -470,7 +471,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
         const code = error instanceof ExcelError ? error.code : "CONTRACT";
         onTrace?.({ phase: "profile", durationMs: Date.now() - profileStarted, errorCode: code });
         throw new ExcelError(code,
-          `[${file.id}] ${file.name}: ${error instanceof Error ? error.message : String(error)}`,
+          `[${file.id}] ${file.name}: ${messageOf(error)}`,
         );
       }
     }

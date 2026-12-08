@@ -10,6 +10,7 @@ import { renderSheet } from "./dailyCash/image.ts";
 import { assignCashMovements, bindAccounts, buildReport, cashAccountOptions, cashRows, depositIssues, layout, maturity, priorAmounts, rolloverFormulas, withPriorPlan } from "./dailyCash/report.ts";
 import { date, decimal, isoSheetDate, money, sameWon, sheetDate, shiftDate, previousBusinessDay, sum, text, type Amount } from "./dailyCash/values.ts";
 import { depositKind, readWeekly, type Movement } from "./dailyCash/weekly.ts";
+import { messageOf } from "../errors.ts";
 
 /** `code` is the stable ID of this stop; the question text stays the user-facing reason. */
 const ask = (code: string, question: string, fields: (Partial<BusinessField> & { key: string; label: string })[], checkpoint?: Record<string, unknown>): ToolResult => ({ status: "needs_input", code, question, fields: fields.map((f) => ({ ...f, type: f.type ?? "text", required: f.required ?? true })), checkpoint });
@@ -252,7 +253,7 @@ export const dailyCashTool: BusinessTool = {
     catch (error) {
       signal.throwIfAborted();
       const recovery = (error as { recovery?: Recovery }).recovery ?? STEP_RECOVERY[step];
-      return { status: "failed", message: error instanceof Error ? error.message : String(error), recovery, ...where() };
+      return { status: "failed", message: messageOf(error), recovery, ...where() };
     }
   },
 };

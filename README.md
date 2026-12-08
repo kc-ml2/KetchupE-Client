@@ -23,9 +23,9 @@ Above the input box you can see running and waiting tasks, and continue, stop, o
 
 ```text
 React UI → typed preload IPC → request Harness (created by the account runtime)
-                               ├─ chat → ChatWorkflow → LiteLLM
-                               ├─ rag → ChatWorkflow → MARU / Trolley / LiteLLM
-                               ├─ doc → CanvasFlow → MARU / LiteLLM
+                               ├─ chat → ChatWorkflow → generation model (OpenAI-compatible)
+                               ├─ rag → ChatWorkflow → MARU / Trolley / generation model
+                               ├─ doc → CanvasFlow → MARU / generation model
                                ├─ work_sources → source connection and mapping / workbook worker
                                ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                                └─ business tool → BusinessFlow → business worker
@@ -40,7 +40,7 @@ Observability → telemetry outbox → service-owned OTLP gateway → Langfuse
 - **ChatWorkflow**: validates `SEARCH / ASK / VERIFY / ANSWER / STOP / HANDOFF`, manages evidence and domain budgets, and yields workflow changes to the Harness. General chat skips retrieval but can request a handoff when the original route was wrong.
 - **Canvas**: keeps reference-template selection and document editing as separate state. Document versions are stored as full snapshots with undo/redo.
 - **BusinessFlow**: shared handling of input cards, pinned source hashes and tool versions, follow-up questions and checkpoints, worker execution, output validation and result storage.
-- **LiteLLM**: talks to the configured model server. It does not own app state, the database or business calculations.
+- **Model service**: exposes fixed `generation` and `decision` roles. Generation uses an OpenAI-compatible server; decision uses Clef `/v1/systemone`. Neither owns app state, the database or business calculations.
 
 Work is organized as `Workspace → Thread → Run → Message / Step`. A conversation has at most one `running` or `waiting_user` run. After an input wait the same run resumes; a new request after completion starts a new run. On restart, waiting tasks are restored and tasks that were executing are cancelled. Generic automatic re-execution and exactly-once processing are not guaranteed.
 
@@ -57,9 +57,9 @@ npx vitest run               # run tests once
 npm run typecheck:electron
 ```
 
-After company email authentication, the app receives per-user LiteLLM and MARU keys from the credential broker. Development runs use the same login; shared service keys are never injected into the app. See [authentication and credentials](docs/AUTHENTICATION.md) for authentication, storage, account isolation and operational checks.
+After company email authentication, the app receives per-user model-gateway and MARU keys from the credential broker. Development runs use the same login; shared service keys are never injected into the app. See [authentication and credentials](docs/AUTHENTICATION.md) for authentication, storage, account isolation and operational checks.
 
-App model names are configured in `llm.config.yaml`, not `.env`. Use `.env` for optional service settings (see `.env.sample`). App LiteLLM/MARU credentials come from email authentication. Never commit API keys or tokens.
+Fixed model IDs and role-specific connection overrides are configured in `llm.config.yaml`. Use `.env` for values referenced as `${ENV_VAR}` (see `.env.sample`). Empty role endpoints/keys fall back to email-authentication credentials. Never commit API keys or tokens.
 
 ```dotenv
 # 모델 선택은 llm.config.yaml에서 설정합니다.
@@ -67,17 +67,17 @@ TROLLEY_API_KEY=<optional service user key>
 TROLLEY_MCP_ENDPOINT=https://trolley.ml2-alpha.com/mcp/
 ```
 
-Only the standalone diagnostic scripts below use `LITELLM_API_KEY`/`LITELLM_BASE_URL`/`LITELLM_MODEL_ALIAS` and `MARU_API_TOKEN`/`MARU_MCP_ENDPOINT`. Supply these through the process environment when running diagnostics; they are omitted from `.env.sample` and do not affect app login or connections.
+Standalone diagnostics use `KETCHUPE_GENERATION_API_KEY`/`KETCHUPE_GENERATION_BASE_URL` and `MARU_API_TOKEN`/`MARU_MCP_ENDPOINT`. Supply these through the process environment when running diagnostics; they do not change the fixed model IDs.
 
 ```bash
-npm run smoke:litellm
+npm run smoke:models
 npm run probe:maru
 npm run probe:trolley
 ```
 
-Model names are configured in `llm.config.yaml`: `decision.default: clef-flash`, `generation.default: loki`, and `generation.document: loki`. Existing Clef routing keeps `/v1/systemone`; all chat API calls (including policy, verification and Excel planning) use generation, with Canvas using document. Both roles use only the logged-in broker URL/key. Missing document overrides use generation.default; unknown configuration keys/categories fail validation. Failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
+`llm.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each role has independent `baseUrl` and `apiKey` settings, defaulting to the logged-in account's broker values. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
-To switch accounts, log out and authenticate again. MARU currently supports storage browsing and search with cited content, plus document download and indexing; Trolley supports capability and Operation listing. Trolley Operation execution is not connected. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
+To switch accounts, log out and authenticate again. MARU currently supports storage browsing and search with cited content, plus document text reading and download; Trolley supports capability and Operation listing. Trolley Operation execution is not connected. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 
 ## Finding code
 
@@ -96,7 +96,7 @@ To switch accounts, log out and authenticate again. MARU currently supports stor
 ## Data and operational boundaries
 
 - `agent.sqlite` is the source of truth for conversations, runs, memory, traces and business inputs. Downloaded shared documents are cached under `userData/accounts/<account id>/mcp-cache`. The renderer never accesses files, the database or keys directly; it uses typed IPC.
-- Local storage does not mean fully offline. Selected evidence and conversations go to LiteLLM, and observability data goes to the OTLP gateway according to the configured content mode.
+- Local storage does not mean fully offline. Selected evidence and conversations go to the configured generation endpoint, and observability data goes to the OTLP gateway according to the configured content mode.
 - Business source XLSX files are read locally and never modified. Validated results are saved as new files in `userData/accounts/<account id>/business-output`. Keeping copies of sources and automatically cleaning up result files when a conversation is deleted are not currently guaranteed.
 - Storage on/off switches are not an ACL. Access is rechecked when a conversation that used MARU documents is loaded or reused, and when a cited original is opened. Content already shown on screen, or copied or exported by the user, cannot be remotely erased.
 - Central collection uses [telemetry-gateway.ts](scripts/telemetry-gateway.ts). The desktop app contains no Langfuse secret. The default `ops` mode HMACs free text and identifiers but does not guarantee removal of all personal data.

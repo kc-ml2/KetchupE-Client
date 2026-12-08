@@ -21,14 +21,12 @@ import type { WorkflowStartInput } from "./workflows.ts";
 import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
 import { CanvasFlow } from "./canvas/flow.ts";
-import { decideChoice } from "./decision.ts";
-import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE } from "./router.ts";
+import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE, routeMessage } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
-import { settingsBackedModelClient } from "./liveModelClient.ts";
-import { configuredModel, modelConfig } from "./modelConfig.ts";
-import { listModels } from "./modelClient.ts";
+import { createModelService } from "./modelService.ts";
+import { asModelClient } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, POLICY_VARIANTS } from "./policy.ts";
-import { accountModelSettings, loadTelemetrySettings, type ModelSettings } from "./settings.ts";
+import { loadTelemetrySettings } from "./settings.ts";
 import { interactionScore, LangfuseExporter, loadInstallId } from "./telemetry.ts";
 import type { InteractionKind } from "../../src/app-types/Agent.types.ts";
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
@@ -56,9 +54,6 @@ export type AgentRuntime = {
   maruStorages: (workspaceId: string) => Promise<MaruStorageSummary[]>;
   downloadMaruFile: (storageId: string, path: string) => Promise<string>;
   browseMaruFolder: (storageId: string, path: string) => Promise<import("../../src/app-types/Agent.types.ts").FolderListing>;
-  settings: () => ModelSettings;
-  listModels: () => Promise<string[]>;
-  resolvedModelAlias: () => Promise<string>;
   telemetry: LangfuseExporter;
   variant: string;
   variants: string[];
@@ -83,8 +78,8 @@ export type RuntimeOptions = {
 };
 
 export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
-  const current = accountModelSettings(options.account.keys);
-  const decision = accountModelSettings(options.account.keys, "decision");
+  const models = createModelService(options.account.keys);
+  const harnessModel = asModelClient(models);
   const db = openAgentDb(join(options.userData, "agent.sqlite"));
   ensureWorkspace(db);
   const lifetime = new AbortController();
@@ -96,9 +91,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const variant = assignVariant(installId, telemetrySettings.variant);
   const policyProfile = POLICY_VARIANTS[variant];
   const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, accountId: accountId(options.account.email), appVersion: options.appVersion, os: process.platform });
-  const resolvedModelAlias = async () => current.modelAlias;
-
-  const harnessModel = settingsBackedModelClient(() => current, resolvedModelAlias, async () => configuredModel(modelConfig, "generation", "document"));
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
   const maruToken = options.account.keys.maru.api_key;
   const trolleyKey = process.env.TROLLEY_API_KEY?.trim();
@@ -134,8 +126,8 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     },
     profiles: {
       retrieval: RETRIEVAL_PROFILE,
-      policy: { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" },
-      answer: { modelAlias: current.modelAlias || "gateway-default", promptVersion: ANSWER_PROMPT_VERSION },
+      policy: { ...policyProfile, modelAlias: models.generationModel },
+      answer: { modelAlias: models.generationModel, promptVersion: ANSWER_PROMPT_VERSION },
     },
     excludedMaruStorages: (workspaceId) => excludedMaruStorages(db, workspaceId),
     authorizeContext: (threadId, signal) => maruAccess.authorizeThread(threadId, AbortSignal.any([signal, accessSignal()])),
@@ -148,7 +140,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const canvas = new CanvasFlow({
     db,
     model: harnessModel,
-    profile: { ...policyProfile, modelAlias: configuredModel(modelConfig, "generation", "document") },
+    profile: { ...policyProfile, modelAlias: models.generationModel },
     emit,
     // Earlier documents stored in MARU are offered as references; the thread is granted access to what it reads.
     external: {
@@ -158,7 +150,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
         return (await maru.readDocument(document, signal)).text;
       },
     },
-    decide: (state, question, signal) => decideChoice(decision, state, "reference", question, signal),
+    decide: models.decision,
   });
 
   const workSourcesFlow = new WorkSourcesFlow(db, emit);
@@ -169,17 +161,17 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     export: (report, format, signal) => run({ kind: "export", report, format }, signal) as ReturnType<ExcelJobs["export"]>,
   });
   const excelTool = createExcelTool({
-    complete: (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "excel", maxOutputTokens: EXCEL_LIMITS.outputTokens }, { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" }, signal),
+    complete: (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "excel", maxOutputTokens: EXCEL_LIMITS.outputTokens }, { ...policyProfile, modelAlias: models.generationModel }, signal),
     callInfo: signal => harnessModel.lastCallFor?.(signal),
     ...excelJobs((job, signal) => executeExcelJob(excelWorkerPath, job, signal)),
     session: () => { const worker = createExcelWorker(excelWorkerPath); return { ...excelJobs(worker.run), close: worker.close }; },
     pdf: printReportPdf,
     png: captureChartPng,
-    revise: (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "excel", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" }, signal),
+    revise: (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "excel", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: models.generationModel }, signal),
   });
   const businessFlow = new BusinessFlow(db, [...businessTools.map((tool) => ({ ...tool, execute: ({ signal, values, files, checkpoint }: Parameters<typeof tool.execute>[0]) => executeBusinessJob(join(options.workerDir, "business.worker.js"), { toolId: tool.id, version: tool.version, input: { values, files, checkpoint } }, signal) })), excelTool], join(options.userData, "business-output"), emit, async (bytes, sheet) => {
     await readWorkbookJob(join(options.workerDir, "workbook.worker.js"), { bytes: Buffer.from(bytes), fingerprint: createHash("sha256").update(bytes).digest("hex"), action: sheet ? { kind: "validate", sheet } : { kind: "inspect" } });
-  }, undefined, (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "business", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: current.modelAlias || "gateway-default" }, signal));
+  }, undefined, (system, prompt, signal) => harnessModel.complete({ system, prompt, purpose: "business", maxOutputTokens: 2000 }, { ...policyProfile, modelAlias: models.generationModel }, signal));
   const harness: Harness = new Harness({ db, workflows: [
     {
       ...CHAT_ROUTE,
@@ -214,7 +206,8 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       cancel: (id: string) => getRunAction(db, id)?.type === "work_sources" ? workSourcesFlow.cancel(id) : workflow.cancel(id),
     })),
   ],
-    routingSettings: () => decision,
+    routingModel: models.decisionModel,
+    route: (message, routes, signal, context) => routeMessage(models.decision, message, signal, routes, context),
     authorizeThread: (threadId, signal) => maruAccess.authorizeThread(threadId, AbortSignal.any([signal, accessSignal()])),
     emit: options.emitAgentEvent,
     onSettled: (runId) => telemetry.exportRun(db, runId),
@@ -236,9 +229,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     startMessage: async (input) => harness.start(input),
     resumeRun: (runId, text, files) => { harness.resume(runId, text, files); },
     cancelRun: (runId) => harness.cancel(runId),
-    settings: () => current,
-    listModels: () => (current.apiKey ? listModels(current.baseURL, current.apiKey) : Promise.resolve([])),
-    resolvedModelAlias,
     telemetry,
     variant,
     variants: Object.keys(POLICY_VARIANTS),

@@ -121,9 +121,6 @@ export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
   confirmMemory(id: string): Promise<void>;
   deleteMemory(id: string): Promise<void>;
 
-  getModelSettings(): Promise<{ baseURL: string; modelAlias: string; hasApiKey: boolean; configurable: boolean }>;
-  listModels(): Promise<string[]>;
-  testModelConnection(): Promise<{ ok: boolean; models: string[]; resolvedAlias: string }>;
 
   // Document authoring (canvas): one run per document, paused between edits.
   startCanvas(input: StartCanvasInput): Promise<{ runId: string }>;

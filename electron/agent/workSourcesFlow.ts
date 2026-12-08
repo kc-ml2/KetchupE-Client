@@ -14,13 +14,6 @@ export const WORK_SOURCES_ROUTE: WorkflowRoute = {
   examples: ["ERP 엑셀을 연결해서 입출금 내역을 확인해줘", "이 폴더의 자료를 참고할 수 있게 설정해줘", "엑셀에서 필요한 항목을 가져오고 싶어"],
   requiredInputs: ["사용자가 지정한 로컬 파일 또는 폴더", "시트와 열의 매핑"],
 };
-export const DAILY_CASH_ROUTE: WorkflowRoute = {
-  id: "daily_cash",
-  description: "일일자금일보 작성 요청의 원천 자료 준비·추출 검증을 시작한다. 현재 잔액 대사와 최종 엑셀 출력은 미구현이므로 준비까지만 실행하고 남은 범위를 알린다. 작성 방법 설명은 chat이다.",
-  examples: ["일일자금일보 작성해줘", "오늘 자금 현황을 일보로 정리해줘", "어제 입출금으로 자금일보 만들어줘"],
-  requiredInputs: ["기준일에 해당하는 원천 파일", "검증된 추출 매핑", "최종 작성에는 담당자와 합의한 대사·출력 규칙 필요"],
-};
-
 /** Local input collection shared by registered workflows; no financial data enters a model or telemetry. */
 export class WorkSourcesFlow {
   constructor(private readonly db: DatabaseSync, private readonly emit: (event: AgentStreamEvent) => void) {}

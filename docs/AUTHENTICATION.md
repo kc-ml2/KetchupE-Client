@@ -7,11 +7,11 @@
 1. `POST /v1/auth/email/request` → **202**, `challenge_id`, `expires_at`.
 2. `POST /v1/auth/email/verify` → **202**, `access_token`, `expires_at`. 코드는 앞자리 0을 유지하는 6자리 문자열이다.
 3. 임시 토큰으로 `GET /v1/keys/status`. `pending`이면 약 5초 후 다시 확인한다. 자동 대기는 최대 2분이며 이후 사용자 재확인이 필요하다. `action_required` 또는 서비스의 `needs_attention`이면 자동 조회를 멈춘다.
-4. 전체 상태가 `ready`일 때 `GET /v1/keys`. LiteLLM·MARU 주소와 키를 함께 검증하고 저장한다.
+4. 전체 상태가 `ready`일 때 `GET /v1/keys`. 모델 게이트웨이·MARU 주소와 키를 함께 검증하고 저장한다.
 
 모든 경로는 `/server` 아래로 호출한다. 응답의 `status_url`로 다른 호스트를 호출하지 않는다. 코드·임시 토큰은 각 응답의 만료 시각을 사용하되, 응답 `Date` 헤더 기준으로 로컬 시계에 맞춰 환산한다(PC 시계 오차로 조기 만료되지 않도록). 임시 토큰이 만료되면 이메일 인증을 다시 요청한다. 네트워크·HTTP 오류에는 무한 자동 재시도를 하지 않는다.
 
-`mock`은 명세상 기본값이 `true`다. 명시적인 `mock: false`만 실제 로그인으로 활성화한다. 서비스 주소는 HTTPS의 `https://ketchupe.ml2-alpha.com/gateway`와 `/maru/mcp`만 허용한다. LiteLLM 클라이언트는 `/gateway/v1/` 아래로 모델 요청을 보낸다.
+`mock`은 명세상 기본값이 `true`다. 명시적인 `mock: false`만 실제 로그인으로 활성화한다. 서비스 주소는 HTTPS의 `https://ketchupe.ml2-alpha.com/gateway`와 `/maru/mcp`만 허용한다. 기본 OpenAI-compatible generation 클라이언트는 `/gateway/v1/` 아래로 모델 요청을 보낸다.
 
 ## 비밀 저장과 복원
 
@@ -50,7 +50,7 @@ userData/
 
 ## 배포와 확인
 
-모든 앱 LLM 연결은 로그인 broker의 주소·키만 사용한다. 모델 이름은 `llm.config.yaml`에서 `decision.default`, `generation.default`, `generation.document`로 지정한다. 기존 Clef 호출은 decision(`/v1/systemone`), 나머지 채팅 API 호출은 generation이다. 모델/API 환경변수는 앱 연결을 덮어쓰지 않는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 독립 smoke/probe 스크립트의 환경변수는 유지한다. Trolley와 telemetry 설정은 이 키 발급 API의 대상이 아니다.
+모델 ID는 `llm.config.yaml`에서 `decision.model`, `generation.model`로 고정한다. Clef 호출은 decision(`/v1/systemone`), 나머지 OpenAI-compatible 호출은 generation이다. 각 역할은 독립된 `baseUrl`·`apiKey`를 설정할 수 있으며, 비어 있으면 로그인 broker의 주소·키를 사용한다. `${ENV_VAR}` 형태로 `.env`를 참조할 수 있고 실제 키는 커밋하지 않는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 독립 smoke/probe 스크립트의 환경변수도 같은 이름을 사용한다. Trolley와 telemetry 설정은 이 키 발급 API의 대상이 아니다.
 
 로컬 검증: Node 22.5 이상에서 `npm test -- --run`, `npm run typecheck:electron`, `npm run build`.
 

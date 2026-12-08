@@ -15,6 +15,7 @@ import { WorkSources } from "../work/sources.ts";
 import { businessInputSchema, businessTraceSchema, type BusinessTool, type Recovery } from "./contracts.ts";
 import { applyPatch, parseDecision, PatchError, TURN_SYSTEM, RESULT_SYSTEM, turnPrompt } from "./agentTurn.ts";
 import { searchSources, type Listed } from "./sourceSearch.ts";
+import { messageOf } from "../errors.ts";
 
 /** `confirmed` flips on the first accepted submission; until then every prefilled value (suggested files, today's date) stays editable. */
 type Job = { toolId: string; version: string; input: BusinessInput; fingerprints: Record<string, string[]>; fields: BusinessField[]; checkpoint?: Record<string, unknown>; pendingKeys?: string[]; confirmed?: boolean; baseArtifactId?: string; revision?: number;
@@ -149,11 +150,7 @@ export class BusinessFlow {
 
   submit(runId: string, actionId: string, raw: unknown, userText?: string, display?: string): Promise<void> {
     if (this.submissions.has(runId)) return Promise.reject(new Error("이미 처리 중인 입력 요청입니다."));
-    const task = this.executeSubmission(runId, actionId, raw, userText, display);
-    this.pending.add(task);
-    this.submissions.set(runId, task);
-    void task.finally(() => { this.pending.delete(task); if (this.submissions.get(runId) === task) this.submissions.delete(runId); }).catch(() => undefined);
-    return task;
+    return this.track(runId, this.executeSubmission(runId, actionId, raw, userText, display));
   }
 
   /** Registers work that holds the run so a second request is refused and `drain`/`stop` wait for it. */
@@ -167,7 +164,7 @@ export class BusinessFlow {
   private async listConnected(): Promise<Listed> {
     const sources = new WorkSources(this.db), list = sources.list(), files: WorkFile[] = [], problems: string[] = [];
     // A folder that cannot be listed (too large, moved) is reported instead of hiding the rest.
-    for (const source of list) try { files.push(...await sources.files(source.id)); } catch (error) { problems.push(`${source.name}: ${(error as NodeJS.ErrnoException)?.code === "ENOENT" ? "연결했던 위치에서 찾을 수 없습니다 (이동·삭제됨)." : error instanceof Error ? error.message : String(error)}`); }
+    for (const source of list) try { files.push(...await sources.files(source.id)); } catch (error) { problems.push(`${source.name}: ${(error as NodeJS.ErrnoException)?.code === "ENOENT" ? "연결했던 위치에서 찾을 수 없습니다 (이동·삭제됨)." : messageOf(error)}`); }
     return { files: files.slice(0, 2000), connected: list.length > 0, problems };
   }
 
@@ -232,11 +229,7 @@ export class BusinessFlow {
    */
   private turn(runId: string, text: string): Promise<void> {
     if (this.submissions.has(runId)) return Promise.reject(new Error("이미 처리 중인 입력 요청입니다."));
-    const task = this.runTurn(runId, text);
-    this.pending.add(task);
-    this.submissions.set(runId, task);
-    void task.finally(() => { this.pending.delete(task); if (this.submissions.get(runId) === task) this.submissions.delete(runId); }).catch(() => undefined);
-    return task;
+    return this.track(runId, this.runTurn(runId, text));
   }
 
   private async runTurn(runId: string, text: string): Promise<void> {
@@ -274,7 +267,7 @@ export class BusinessFlow {
       if (controller.signal.aborted || !current()) return;
       // A rejected patch or input is explained in its own words; a model failure never loses the card or the answers.
       decision = error instanceof PatchError ? "rejected" : decision;
-      this.say(runId, error instanceof PatchError || decision !== "error" ? `${error instanceof Error ? error.message : String(error)}\n\n입력한 내용은 그대로 있습니다. 입력 카드에서 직접 고칠 수도 있습니다.` : "메시지를 처리하지 못했습니다. 입력한 내용은 그대로 있습니다. 입력 카드에서 계속하거나 다시 말씀해 주세요.");
+      this.say(runId, error instanceof PatchError || decision !== "error" ? `${messageOf(error)}\n\n입력한 내용은 그대로 있습니다. 입력 카드에서 직접 고칠 수도 있습니다.` : "메시지를 처리하지 못했습니다. 입력한 내용은 그대로 있습니다. 입력 카드에서 계속하거나 다시 말씀해 주세요.");
     } finally {
       this.turns.delete(runId);
       this.mark(runId, "model.completed", { phase: "model", operation: "converse", decision, step: job.stop?.step, code: job.stop?.code, changed }, started, { input: text });
@@ -442,7 +435,7 @@ export class BusinessFlow {
       } else throw new Error("잘못된 업무 결과입니다.");
     } catch (error) {
       if (getRun(this.db, runId).status === "running") {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = messageOf(error);
         const saved = this.job(runId); saved.lastError = { message }; this.save(runId, saved);
         this.retry(runId, message, error instanceof Error && "code" in error ? String(error.code) : undefined);
       }

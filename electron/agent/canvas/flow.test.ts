@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentStreamEvent } from "../../../src/app-types/Agent.types.ts";
 import type { CanvasInterrupt } from "../../../src/app-types/CanvasEdit.types.ts";
 import { openAgentDb } from "../../db/openAgentDb.ts";
-import { createFixtureClient } from "../modelClient.ts";
+import { createFixtureClient } from "../../test/modelClient.ts";
 import { DEFAULT_POLICY_PROFILE } from "../policy.ts";
 import { createThread, ensureWorkspace, getRun, loadThread } from "../store.ts";
 import { readTrace } from "../trace.ts";

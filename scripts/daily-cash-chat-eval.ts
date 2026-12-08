@@ -1,4 +1,4 @@
-// Live-model check of the Daily Cash chat turn and source search: `npm run eval:daily-cash-chat [-- result.json]` with LITELLM_API_KEY in .env.
+// Live-model check of the Daily Cash chat turn and source search: `npm run eval:daily-cash-chat [-- result.json]` with KETCHUPE_GENERATION_API_KEY in .env.
 // Stops come from the real calculator on the synthetic fixture workbooks, so only fixture data reaches the model.
 // Each utterance is sent once; the model's decision goes through the same parseDecision/applyPatch as the app and is
 // compared with what a person would expect. A wrong patch is then run through the calculator to see whether its
@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import type ExcelJS from "exceljs";
 import type { BusinessField } from "../src/app-types/BusinessTool.types.ts";
-import { createLiteLLMClient, type ModelCallInfo } from "../electron/agent/modelClient.ts";
-import { DEFAULT_POLICY_PROFILE } from "../electron/agent/policy.ts";
+import type { ModelCallInfo } from "../electron/agent/modelClient.ts";
+import { modelConfig } from "../electron/agent/modelConfig.ts";
+import { createOpenAiCompatibleClient, DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 import { applyPatch, parseDecision, PatchError, TURN_SYSTEM, turnPrompt } from "../electron/business/agentTurn.ts";
 import { dailyCashTool } from "../electron/business/dailyCash.ts";
 import { searchSources } from "../electron/business/sourceSearch.ts";
@@ -95,10 +96,9 @@ const cases: Case[] = [
   { fresh: true, state: actuals, text: "2번은 맞고 1번은 안 들어왔어", want: "실적 1번만 0원", ok: (o) => only(o, "actualEdits") && changes(o.values, "actualEdits") === '[{"index":1,"amount":"0"}]' },
 ];
 
-assert(process.env.LITELLM_API_KEY, "LITELLM_API_KEY missing");
-const alias = process.env.LITELLM_MODEL_ALIAS ?? "loki";
+assert(process.env.KETCHUPE_GENERATION_API_KEY, "KETCHUPE_GENERATION_API_KEY missing");
 const calls: ModelCallInfo[] = [];
-const client = createLiteLLMClient({ baseURL: process.env.LITELLM_BASE_URL ?? "https://centinels.ml2-alpha.com/v1/", apiKey: process.env.LITELLM_API_KEY, onCall: (info) => calls.push(info) });
+const client = createOpenAiCompatibleClient({ baseUrl: process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL, apiKey: process.env.KETCHUPE_GENERATION_API_KEY, model: modelConfig.generation.model, onCall: (info) => calls.push(info) });
 const rows: Record<string, unknown>[] = [];
 for (const item of cases) {
   const keys = editable(item.state), started = Date.now();
@@ -106,7 +106,7 @@ for (const item of cases) {
   try {
     raw = await client.complete({ system: TURN_SYSTEM, purpose: "business", maxOutputTokens: 2000, prompt: turnPrompt({ title: dailyCashTool.title, step: item.state.step, code: item.state.code, question: item.state.question, lastError: item.state.lastError,
       fields: item.state.fields, editable: keys, pending: new Set(item.state.pending), values: item.state.values, fileNames: Object.fromEntries(Object.entries(files).map(([key, list]) => [key, list.map((entry) => entry.name)])), userText: item.text }) },
-      { ...DEFAULT_POLICY_PROFILE, modelAlias: alias }, new AbortController().signal);
+      new AbortController().signal);
     const decision = parseDecision(raw);
     outcome = { kind: decision.kind, changed: [], message: decision.kind === "reply" ? decision.message : undefined };
     if (decision.kind === "set_inputs") {
@@ -125,7 +125,7 @@ for (const item of cases) {
 }
 
 // Source search: the name rule narrows the folder, the model only chooses among weekly plans whose names carry a week or date.
-const complete = (system: string, prompt: string, signal: AbortSignal) => client.complete({ system, prompt, purpose: "business", maxOutputTokens: 1000 }, { ...DEFAULT_POLICY_PROFILE, modelAlias: alias }, signal);
+const complete = (system: string, prompt: string, signal: AbortSignal) => client.complete({ system, prompt, purpose: "business", maxOutputTokens: 1000 }, signal);
 const folders: { name: string; workDate: string; names: string[]; want: Record<string, string[]> }[] = [
   { name: "주차와 기간이 이름에 있음", workDate: "2026-10-14", want: { cashStatus: ["261013_자금현황표[KC].xlsx"], previousReport: ["2026 일일자금일보.xlsx"], weeklyPlans: ["10월 3주차 주간자금계획(10.12~10.16).xlsx"] },
     names: ["261012_자금현황표[KC].xlsx", "261013_자금현황표[KC].xlsx", "2026 일일자금일보.xlsx", "10월 2주차 주간자금계획(10.05~10.09).xlsx", "10월 3주차 주간자금계획(10.12~10.16).xlsx", "10월 4주차 주간자금계획(10.19~10.23).xlsx", "회의록.xlsx"] },
@@ -149,5 +149,5 @@ const passed = (list: typeof rows) => `${list.filter((row) => row.pass).length}/
 const times = turns.map((row) => Number(row.ms)).sort((a, b) => a - b);
 const replies = turns.filter((row) => row.kind === "reply").map((row) => String(row.message).length).sort((a, b) => a - b);
 const slipped = turns.filter((row) => row.stopsAt === "REVIEW" || row.stopsAt === "completed");
-console.log(`\nsource search ${searchPassed}/${folders.length} · chat ${passed(turns)} pass (tuned ${passed(turns.filter((row) => !row.fresh))}, new ${passed(turns.filter((row) => row.fresh))}) · model ${alias} · median ${times[Math.floor(times.length / 2)]}ms, max ${times.at(-1)}ms · reply length median ${replies[Math.floor(replies.length / 2)]}, max ${replies.at(-1)} chars · wrong patches reaching review: ${slipped.length}`);
-if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ alias, rows }, null, 2));
+console.log(`\nsource search ${searchPassed}/${folders.length} · chat ${passed(turns)} pass (tuned ${passed(turns.filter((row) => !row.fresh))}, new ${passed(turns.filter((row) => row.fresh))}) · model ${modelConfig.generation.model} · median ${times[Math.floor(times.length / 2)]}ms, max ${times.at(-1)}ms · reply length median ${replies[Math.floor(replies.length / 2)]}, max ${replies.at(-1)} chars · wrong patches reaching review: ${slipped.length}`);
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ model: modelConfig.generation.model, rows }, null, 2));

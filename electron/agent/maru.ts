@@ -110,6 +110,12 @@ export class MaruClient {
     return parsed.data.results.map((item) => ({ storageId: item.storage_id, name: item.storage_name ?? item.storage_id }));
   }
 
+  /** Undefined means MARU searches every accessible storage itself; otherwise fan out only to enabled storages. */
+  private async storageScopes(excludedStorageIds: string[], signal: AbortSignal): Promise<Array<string | undefined>> {
+    if (!excludedStorageIds.length) return [undefined];
+    return (await this.listStorages(signal)).map((storage) => storage.storageId).filter((id) => !excludedStorageIds.includes(id));
+  }
+
   /**
    * MARU search is a literal ripgrep match (including pre-extracted PDF/Office/HWP text), so a question is reduced to
    * keywords first. With nothing excluded, MARU itself searches every accessible storage.
@@ -117,9 +123,7 @@ export class MaruClient {
   async searchExcerpts(question: string, excludedStorageIds: string[], signal: AbortSignal): Promise<MaruExcerpt[]> {
     const keywords = maruKeywords(question);
     if (!keywords.length) return [];
-    const scopes: Array<string | undefined> = excludedStorageIds.length
-      ? (await this.listStorages(signal)).map((storage) => storage.storageId).filter((id) => !excludedStorageIds.includes(id))
-      : [undefined];
+    const scopes = await this.storageScopes(excludedStorageIds, signal);
     if (!scopes.length) return [];
     const calls = keywords.flatMap((keyword) => scopes.map((storageId) => ({ keyword, storageId }))).slice(0, MAX_SEARCH_CALLS);
     const settled = await Promise.allSettled(calls.map(({ keyword, storageId }) => this.callPayload("find_storage", {
@@ -140,9 +144,7 @@ export class MaruClient {
   async findFiles(queries: string[], excludedStorageIds: string[], signal: AbortSignal, maxResults = 20): Promise<ExternalDocumentRef[]> {
     const terms = [...new Set(queries.map((query) => query.trim()).filter(Boolean))].slice(0, MAX_KEYWORDS);
     if (!terms.length) return [];
-    const scopes: Array<string | undefined> = excludedStorageIds.length
-      ? (await this.listStorages(signal)).map((storage) => storage.storageId).filter((id) => !excludedStorageIds.includes(id))
-      : [undefined];
+    const scopes = await this.storageScopes(excludedStorageIds, signal);
     if (!scopes.length) return [];
     const calls = terms.flatMap((query) => scopes.map((storageId) => ({ query, storageId }))).slice(0, MAX_SEARCH_CALLS);
     const settled = await Promise.allSettled(calls.map(({ query, storageId }) => this.callPayload("find_storage", {
@@ -169,11 +171,7 @@ export class MaruClient {
 
   /** Full text MARU extracted for one stored document; the only citable body available without a local index. */
   async readDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<{ document: ExternalDocumentRef; text: string }> {
-    const payload = await this.callPayload("find_storage", { storage_id: document.storageId, file_path: document.path, include_content: true }, signal);
-    const parsed = findResultSchema.safeParse(payload);
-    if (!parsed.success) throw new AgentError("TOOL_UNAVAILABLE", "MARU returned an invalid file lookup result");
-    const file = parsed.data.results.find((item) => item.storage_id === document.storageId && item.path === document.path);
-    if (!file) throw new AgentError("TOOL_UNAVAILABLE", "MARU 문서 접근 권한을 확인하지 못했습니다.");
+    const file = await this.lookupDocument(document, true, signal);
     if (file.content?.status !== "complete" || !file.content.text) {
       throw new AgentError("TOOL_UNAVAILABLE", "MARU가 문서 본문을 반환하지 않았습니다.");
     }
@@ -192,9 +190,15 @@ export class MaruClient {
   }
 
   async authorizeDocument(document: Pick<ExternalDocumentRef, "storageId" | "path">, signal: AbortSignal): Promise<MaruResult> {
+    return this.lookupDocument(document, false, signal);
+  }
+
+  /** Re-authorizes one exact stored file and optionally returns MARU's extracted text with it. */
+  private async lookupDocument(document: Pick<ExternalDocumentRef, "storageId" | "path">, includeContent: boolean, signal: AbortSignal): Promise<MaruResult> {
     const payload = await this.callPayload("find_storage", {
       storage_id: document.storageId,
       file_path: document.path,
+      ...(includeContent ? { include_content: true } : {}),
     }, signal);
     const parsed = findResultSchema.safeParse(payload);
     if (!parsed.success) throw new AgentError("TOOL_UNAVAILABLE", "MARU returned an invalid file lookup result");

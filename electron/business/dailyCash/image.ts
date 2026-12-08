@@ -8,6 +8,7 @@ import { SelectiveWorkbook } from "../../work/selectiveWorkbook.ts";
 import { ExcelExportError, exportWithExcel } from "./nativeExcel.ts";
 import { exportWithLibreOffice } from "./libreOffice.ts";
 import { textFitArea } from "../../work/textFit.ts";
+import { messageOf } from "../../errors.ts";
 
 const MAX_PDF_PAGES = 30, MAX_IMAGE_PIXELS = 96_000_000, RENDER_DPI = 300, RENDER_SCALE = RENDER_DPI / 72;
 
@@ -71,7 +72,7 @@ async function renderWithEngine(bytes: Uint8Array, name: string, checks: string[
     await mkdir(temporaryRoot, { recursive: true, mode: 0o700 });
     directory = await mkdtemp(join(temporaryRoot, "ketchupe-report-"));
   } catch (error) {
-    if (engine === "Excel") throw new ExcelExportError(`Excel 임시 작업 폴더를 만들지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    if (engine === "Excel") throw new ExcelExportError(`Excel 임시 작업 폴더를 만들지 못했습니다: ${messageOf(error)}`);
     throw error;
   }
   try {

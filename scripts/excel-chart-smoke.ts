@@ -8,8 +8,7 @@ import { createHash } from "node:crypto";
 import { app, BrowserWindow } from "electron";
 import ExcelJS from "exceljs";
 import "dotenv/config";
-import { createLiteLLMClient, resolveModelAlias } from "../electron/agent/modelClient.ts";
-import { DEFAULT_POLICY_PROFILE } from "../electron/agent/policy.ts";
+import { createOpenAiCompatibleClient, DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 import { createExcelTool, type ExcelJobs } from "../electron/excel/tool.ts";
 import { createExcelWorker } from "../electron/excel/workerClient.ts";
 import { printReportPdf } from "../electron/excel/pdf.ts";
@@ -45,10 +44,11 @@ async function main() {
     const timings: BusinessTrace[] = [];
     let calls = 0, report: Report | undefined;
     const live = process.env.EXCEL_SMOKE_LIVE_MODEL === "1";
-    const baseURL = process.env.LITELLM_BASE_URL ?? "https://centinels.ml2-alpha.com/v1/";
-    if (live) assert(process.env.LITELLM_API_KEY, "LITELLM_API_KEY is required for live validation");
-    const modelAlias = live ? await resolveModelAlias(baseURL, process.env.LITELLM_API_KEY!, process.env.LITELLM_MODEL_ALIAS) : "fixed plan (no network)";
-    const client = live ? createLiteLLMClient({ baseURL, apiKey: process.env.LITELLM_API_KEY! }) : undefined;
+    const baseUrl = process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL;
+    if (live) assert(process.env.KETCHUPE_GENERATION_API_KEY, "KETCHUPE_GENERATION_API_KEY is required for live validation");
+    // esbuild smoke bundles do not load the app's YAML?raw module; keep this fixed ID in sync with llm.config.yaml.
+    const model = "loki";
+    const client = live ? createOpenAiCompatibleClient({ baseUrl, apiKey: process.env.KETCHUPE_GENERATION_API_KEY!, model }) : undefined;
     const jobs: ExcelJobs = {
       profile: (bytes, signal, query, inspection) => worker.run({ kind: "profile", bytes, query, inspection }, signal),
       analyze: (files, plan, signal) => worker.run({ kind: "analyze", files, plan }, signal),
@@ -58,7 +58,7 @@ async function main() {
     await mkdir(output, { recursive: true });
     const tool = createExcelTool({ ...jobs, complete: async (system, prompt, signal) => {
       calls++;
-      const response = client ? await client.complete({ system, prompt, purpose: "excel", maxOutputTokens: 10000 }, { ...DEFAULT_POLICY_PROFILE, modelAlias }, signal) : JSON.stringify(plan);
+      const response = client ? await client.complete({ system, prompt, purpose: "excel", maxOutputTokens: 10000 }, signal) : JSON.stringify(plan);
       if (live) await writeFile(join(output, `model-${calls}.json`), response);
       return response;
     }, callInfo: () => client?.lastCall, pdf: printReportPdf });
@@ -100,7 +100,7 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 200));
       await writeFile(join(output, "preview.png"), (await preview.webContents.capturePage()).toPNG());
     } finally { preview.destroy(); }
-    const metrics = { model: modelAlias, modelCalls: calls, dataRows: expected.length, checkpointChars: JSON.stringify(result.checkpoint).length, sourceChars: JSON.stringify(report.rowSources).length, elapsedMs: Date.now() - started, timings, outputs: [result.file, ...(result.additionalFiles ?? [])].map(file => ({ name: file.name, bytes: file.bytes.length })) };
+    const metrics = { model, modelCalls: calls, dataRows: expected.length, checkpointChars: JSON.stringify(result.checkpoint).length, sourceChars: JSON.stringify(report.rowSources).length, elapsedMs: Date.now() - started, timings, outputs: [result.file, ...(result.additionalFiles ?? [])].map(file => ({ name: file.name, bytes: file.bytes.length })) };
     await writeFile(join(output, "metrics.json"), JSON.stringify(metrics, null, 2));
     console.log(JSON.stringify(metrics));
   } finally { worker.close(); await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => console.warn("Temporary Electron profile cleanup deferred:", temporary)); }

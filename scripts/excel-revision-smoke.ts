@@ -10,8 +10,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import sharp from "sharp";
 import "dotenv/config";
-import { createLiteLLMClient, resolveModelAlias } from "../electron/agent/modelClient.ts";
-import { DEFAULT_POLICY_PROFILE } from "../electron/agent/policy.ts";
+import { createOpenAiCompatibleClient, DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 import { createExcelTool, type ExcelJobs } from "../electron/excel/tool.ts";
 import { createExcelWorker } from "../electron/excel/workerClient.ts";
 import { captureChartPng, printReportPdf } from "../electron/excel/pdf.ts";
@@ -37,10 +36,11 @@ async function main() {
       x: { key: "x", label: "Temperature", unit: "℃" }, series: [{ key: "w", label: "Weight", unit: "%", axis: "left" }, { key: "d", label: "Deriv. Weight", unit: "%/℃", axis: "right" }],
     };
     const live = process.env.EXCEL_SMOKE_LIVE_MODEL === "1";
-    const baseURL = process.env.LITELLM_BASE_URL ?? "https://centinels.ml2-alpha.com/v1/";
-    if (live) assert(process.env.LITELLM_API_KEY, "LITELLM_API_KEY missing");
-    const modelAlias = live ? await resolveModelAlias(baseURL, process.env.LITELLM_API_KEY!, process.env.LITELLM_MODEL_ALIAS) : "fixture";
-    const client = live ? createLiteLLMClient({ baseURL, apiKey: process.env.LITELLM_API_KEY! }) : undefined;
+    const baseUrl = process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL;
+    if (live) assert(process.env.KETCHUPE_GENERATION_API_KEY, "KETCHUPE_GENERATION_API_KEY missing");
+    // esbuild smoke bundles do not load the app's YAML?raw module; keep this fixed ID in sync with llm.config.yaml.
+    const model = "loki";
+    const client = live ? createOpenAiCompatibleClient({ baseUrl, apiKey: process.env.KETCHUPE_GENERATION_API_KEY!, model }) : undefined;
     let report: Report | undefined, profiles = 0, planners = 0, revisions = 0;
     const traces: BusinessTrace[] = [], prompts: { systemChars: number; promptChars: number; latencyMs: number }[] = [];
     const jobs: ExcelJobs = {
@@ -58,12 +58,12 @@ async function main() {
       complete: async () => { planners++; return JSON.stringify(plan); },
       revise: async (system, prompt, signal) => {
         const started = Date.now();
-        const response = client ? await client.complete({ system, prompt, purpose: "excel", maxOutputTokens: 2000 }, { ...DEFAULT_POLICY_PROFILE, modelAlias }, signal) : JSON.stringify(patches[revisions]);
+        const response = client ? await client.complete({ system, prompt, purpose: "excel", maxOutputTokens: 2000 }, signal) : JSON.stringify(patches[revisions]);
         prompts.push({ systemChars: system.length, promptChars: prompt.length, latencyMs: Date.now()-started });
         revisions++;
         await writeFile(join(output, `revision-${revisions}.json`), response);
         return response;
-      }, callInfo: signal => client?.lastCallFor?.(signal) ?? client?.lastCall,
+      }, callInfo: () => client?.lastCall,
     });
     await mkdir(output, { recursive: true });
     const input = { files: { source: [{ bytes, fingerprint, name: basename(file) }] }, values: { request: "원본 Weight (%) TGA 그래프를 HTML로 만들어줘" }, checkpoint: {}, signal: AbortSignal.timeout(180000), onTrace: (event: BusinessTrace) => traces.push(event) };
@@ -125,7 +125,7 @@ async function main() {
     }
     assert.equal(profiles, 1); assert.equal(planners, 1); assert.equal(revisions, 4);
     assert.equal(createHash("sha256").update(await readFile(file)).digest("hex"), fingerprint);
-    const metrics = { modelAlias, profiles, planners, revisions, rows: data.length, max, expectedX, durations, prompts, traces, checkpointChars: JSON.stringify(result.checkpoint).length };
+    const metrics = { model, profiles, planners, revisions, rows: data.length, max, expectedX, durations, prompts, traces, checkpointChars: JSON.stringify(result.checkpoint).length };
     await writeFile(join(output, "metrics.json"), JSON.stringify(metrics, null, 2));
     console.log(JSON.stringify(metrics));
   } finally { worker.close(); await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined); }

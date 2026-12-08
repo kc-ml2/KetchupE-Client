@@ -5,6 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkFile, WorkSource } from "../../src/app-types/WorkSource.types.ts";
 import { realpath } from "./paths.ts";
+import { messageOf } from "../errors.ts";
 
 export const MAX_WORKBOOK_BYTES = 20 * 1024 * 1024;
 // Uploaded files live only in this process for the account's database: never persisted, listed or offered as connected sources.
@@ -131,7 +132,7 @@ export class WorkSources {
       // The only undo for a replaced workbook. No copy, no replacement. Not ".xlsx", so the copy is never listed as a source.
       // ponytail: one copy per workbook, overwritten on the next replacement; add dated copies if one undo level is not enough.
       const backup = `${target}.bak`;
-      try { await copyFile(target, backup); } catch (error) { throw new Error(`교체 전 사본을 만들지 못해 원본을 바꾸지 않았습니다: ${error instanceof Error ? error.message : String(error)}`); }
+      try { await copyFile(target, backup); } catch (error) { throw new Error(`교체 전 사본을 만들지 못해 원본을 바꾸지 않았습니다: ${messageOf(error)}`); }
       await rename(temporary, target);
       return basename(backup);
     } finally { await unlink(temporary).catch(() => undefined); }

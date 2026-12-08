@@ -76,7 +76,7 @@ describe("validateDecision", () => {
 });
 
 describe("normalizeBaseURL", async () => {
-  const { normalizeBaseURL } = await import("./modelClient.ts");
+  const { normalizeBaseURL } = await import("./openAiCompatible.ts");
   it("accepts a bare domain, a URL, or a URL that already has /v1", () => {
     expect(normalizeBaseURL("centinels.ml2-alpha.com")).toBe("https://centinels.ml2-alpha.com/v1/");
     expect(normalizeBaseURL("https://centinels.ml2-alpha.com/")).toBe("https://centinels.ml2-alpha.com/v1/");
