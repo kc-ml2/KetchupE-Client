@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workbookEdit } from "./editWorkbook.ts";
 import { EXCEL_LIMITS as L, ExcelError } from "./limits.ts";
 import type { RowSources } from "./sources.ts";
 import type { TableGuess } from "./tableGuess.ts";
@@ -72,7 +73,8 @@ export const profileInspection = z.object({
   endColumn: z.number().int().min(1).max(16384).optional(),
 }).strict();
 export type ProfileInspection = z.infer<typeof profileInspection>;
-export const planResponse = z.discriminatedUnion("kind", [analysisPlan, chartRequest,
+export const editPlan = z.object({ kind: z.literal("edit"), sheet: z.string().min(1).max(100), reason: z.string().min(1).max(2000), edits: z.array(workbookEdit.omit({ sheet: true })).min(1).max(L.editsPerStep) }).strict();
+export const planResponse = z.discriminatedUnion("kind", [analysisPlan, chartRequest, editPlan,
   profileInspection.extend({ kind: z.literal("inspect"), fileId: z.string().regex(/^file[1-9][0-9]*$/), query: z.string().max(500) }).strict(),
   z.object({ kind: z.literal("inspect_result"), table: z.number().int().min(0).max(19), startRow: z.number().int().min(1), endRow: z.number().int().min(1) }).strict(),
   z.object({ kind: z.literal("finish"), summary: z.string().min(1).max(12000), sections: z.array(z.object({ title: z.string().max(120), text: z.string().max(6000) }).strict()).max(20).optional() }).strict(),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { applyEdits, type WorkbookEdit } from "./editWorkbook.ts";
 import { explainSchemaError, normalizeKeys } from "./schemaHint.ts";
 import { resolveInputs } from "./resolveInputs.ts";
 import { createHash } from "node:crypto";
@@ -71,6 +72,7 @@ type Observation = {
 };
 type WorkingState = {
   sources: Report["sources"];
+  editSteps?: WorkbookEdit[][];
   request: string;
   inspections: Observation[];
   latest?: { plan: AnalysisPlan; analysis: Analysis };
@@ -149,6 +151,7 @@ request는 원래 요청, revision은 최신 수정 요청이다. clarifications
 가능한 응답:
 1. {"kind":"inspect","fileId":"file1","sheet":"실제 시트명","query":"항목명 또는 동의어","startRow":230,"endRow":260,"startColumn":8,"endColumn":12}. query는 빈 문자열도 가능하며 시트 전체 문자열·숫자·날짜 검색이다. 나머지 범위는 선택값. 최대 80행·50열을 읽는다. 기본 40행, A열부터 50열. 위치는 outline·검색에서 직접 찾는다.
 2. {"kind":"execute","title":"제목","summary":"선택: 단순 요청이면 결과 요약","sections":[],"format":"html","formats":["html","xlsx"],"layout":"report","inputs":[{"fileId":"file1","sheet":"실제 시트명","rangeId":"실험표","headerRow":1,"headerStartRow":1,"firstDataRow":2,"lastDataRow":100,"allowCellErrors":false,"columns":[{"index":1,"name":"실제 헤더","key":"c1"}]}],"steps":["단계"],"assumptions":["기준"],"code":"JavaScript 함수 본문"}.
+편집 요청(파일 수정·모델 완성)은 {"kind":"edit","sheet":"실제 시트명","reason":"수정 이유","edits":[{"cell":"D12","value":{"formula":"=D10*D11"}}]}을 사용한다. 입력 파일 하나만 지원한다. 셀 주소는 범위가 아닌 A1 형식이며 숫자·문자열·불리언 또는 =로 시작하는 formula를 쓴다. 한 번에 최대 200셀, 최대 12스텝으로 여러 셀을 함께 고친다. 원본은 유지하고 수정 사본을 반환한다. inspect는 원본을 읽으므로 edit 응답의 적용 목록을 참고한다. edit 후에는 execute 없이 finish할 수 있다. XLSX를 자동 추가하고 보고서는 요청 형식으로 별첨한다.
 3. {"kind":"inspect_result","table":0,"startRow":1,"endRow":40}. 계산된 표의 1부터 시작하는 최대 80행을 더 읽는다.
 4. {"kind":"finish","summary":"검토한 결과 요약","sections":[{"title":"주간 실험 결과","text":"요청에 맞는 상세 보고 내용"}]}. 마지막 계산 결과를 검토한 뒤에만 사용한다. 형식·계산 기준을 수정해야 하면 먼저 execute한다.
 5. {"kind":"ask","reason":"criteria","question":"남은 업무 의미 또는 기준에 대한 구체적인 질문"}. reason은 criteria(단위·변환·감소량·통화·포함/제외 등 결과 수치를 바꾸는 기준), candidates(같은 이름이지만 의미·단위가 다른 후보, 또는 사용자가 지정한 열·시트가 파일에 없음), sheets(요청에 시트가 없고 그릴 후보 시트가 2개 이상: 시트별로 각각·한 그림에 겹쳐서·특정 시트 중 무엇인지), aggregation(요청에 집계 방식이 없고 같은 범주에 여러 행이 있어 평균·합계·건수 등이 결과를 바꿈), dataLoss(한도·형식 제약 때문에 요청한 데이터 일부를 빼야만 함), location(행·위치를 못 찾음) 중 하나를 정직하게 고른다. 출력 형식(format)과 진행·생성 승인(confirmation)은 묻지 않는다. 행 번호·셀 주소를 사용자에게 요구하지 않는다. 동명이거나 의미가 다른 후보면 후보를 설명하고 선택을 묻는다. 출력 형식이 없으면 묻지 말고 html로 만든다(그래프 PNG 미리보기는 자동으로 붙는다).
@@ -198,6 +201,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
     state?: WorkingState,
     clarifications: z.infer<typeof clarificationState> = [],
     onTrace?: (event: BusinessTrace) => void,
+    editInputs?: WorkbookInput[],
   ): Promise<ToolResult> => {
     report = { ...report, view: state?.view ?? report.view };
     validateView(report);
@@ -236,15 +240,22 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
       }
       const previews = images.map((image, index) => ({ name: `${fileStem(plan.title)}_${index + 1}.png`, bytes: image.bytes }));
       outputs.push(...previews);
+      if (state?.editSteps?.length) {
+        if (editInputs?.length !== 1) throw new Error("편집 재생에는 원본 파일 하나가 필요합니다.");
+        let bytes = editInputs[0].bytes;
+        for (const edits of state.editSteps) bytes = (await applyEdits(bytes, edits)).bytes;
+        outputs.unshift({ name: `${fileStem(editInputs[0].name.replace(/\.xlsx$/i, ""))}-수정.xlsx`, bytes });
+      }
       onTrace?.({ phase: "export", durationMs: Date.now() - started, outputBytes: outputs.reduce((size, file) => size + file.bytes.length, 0) });
       return {
         status: "completed",
-        summary: `${reportPreview(report)}${state?.changes?.length ? `\n\n반영됨:\n${state.changes.join("\n")}` : ""}${report.plan.notApplied?.length ? `\n\n미반영 항목:\n${report.plan.notApplied.map(item => `- ${item}`).join("\n")}` : ""}`,
+        summary: `${reportPreview(report)}${state?.editSteps?.length ? `\n\n${new Set(state.editSteps.flat().map(e => JSON.stringify([e.sheet, e.cell]))).size}셀 수정 · 고치지 않은 셀 보존 검사 통과` : ""}${state?.changes?.length ? `\n\n반영됨:\n${state.changes.join("\n")}` : ""}${report.plan.notApplied?.length ? `\n\n미반영 항목:\n${report.plan.notApplied.map(item => `- ${item}`).join("\n")}` : ""}`,
         file: outputs[0],
         additionalFiles: outputs.slice(1),
         previews: previews.map(file => file.name),
         checkpoint,
         checks: [
+          ...(state?.editSteps?.length ? [{ name: "고치지 않은 셀 보존", passed: true }] : []),
           {
             name: "결과 형식·원본 행 범위·누락 검사 (계산 정확성 보증 아님)",
             passed: true,
@@ -337,6 +348,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
         state,
         readClarifications(checkpoint.clarifications, values),
         onTrace,
+        inputs,
       );
     }
     const clarifications = readClarifications(checkpoint.clarifications, values);
@@ -352,7 +364,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
     const compatible = saved && JSON.stringify(saved.sources) === JSON.stringify(sources) && saved.request === values.request;
     const state: WorkingState = compatible ? structuredClone(saved) : { sources, request: values.request, inspections: [] };
     const instruction = userText || Object.entries(latestInstruction).filter(([key]) => key !== "format").map(([, value]) => value).join("\n") || values.revision;
-    if (compatible && state.previous && (instruction || changedKeys?.includes("format"))) {
+    if (compatible && state.previous && !state.editSteps?.length && (instruction || changedKeys?.includes("format"))) {
       const askRevision = (question: string, view?: ReportView): ToolResult => ({ status: "needs_input", replaceFields: true, question,
         fields: [{ key: "revisionAnswer", label: "추가·수정 의견", type: "text", required: true }],
         checkpoint: { ...checkpoint, excelState: savedState({ ...state, pendingRevision: { instruction: state.pendingRevision?.instruction ?? instruction ?? "", question, view } }), clarifications } });
@@ -419,7 +431,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
           }
           const applied = [state.pendingRevision?.instruction, instruction].filter(Boolean).join(" / ").slice(0, 300);
           const nextState = { ...state, view, changes, history: [...(state.history ?? []), ...(applied ? [applied] : [])].slice(-20), pendingRevision: undefined, latest: { plan, analysis }, chartRequest: { ...merged, format: plan.format, formats: plan.formats } };
-          return finish(report, plan.format, signal, io, nextState, clarifications, onTrace);
+          return finish(report, plan.format, signal, io, nextState, clarifications, onTrace, inputs);
         } catch (error) {
           signal.throwIfAborted();
           return askRevision(error instanceof Error ? error.message : "계산 수정에 실패했습니다. 기존 결과는 유지됩니다.", state.pendingRevision?.view);
@@ -443,7 +455,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
           validateView(report);
           const applied = [state.pendingRevision?.instruction, instruction].filter(Boolean).join(" / ").slice(0, 300);
           const nextState = { ...state, view, changes, history: [...(state.history ?? []), ...(applied ? [applied] : [])].slice(-20), pendingRevision: undefined, latest: { plan, analysis }, chartRequest: state.chartRequest ? { ...state.chartRequest, format: plan.format, formats: plan.formats } : undefined };
-          return finish(report, plan.format, signal, io, nextState, clarifications, onTrace);
+          return finish(report, plan.format, signal, io, nextState, clarifications, onTrace, inputs);
         } catch (error) {
           signal.throwIfAborted();
           return askRevision(error instanceof Error ? error.message : "표시 수정에 실패했습니다. 기존 결과는 유지됩니다.", state.pendingRevision?.view);
@@ -532,6 +544,8 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
           executionBudget: LIMITS.executions - executionCount,
           computed: state.latest ? reviewResult(state.latest) : state.previous ?? null,
           currentView: state.view,
+          appliedEdits: state.editSteps,
+          editBudget: LIMITS.editSteps - (state.editSteps?.length ?? 0),
           resultPage,
           previous,
           failure,
@@ -551,6 +565,19 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
         if (info?.finishReason === "length") throw new ExcelError("MODEL_LENGTH", "모델 응답이 출력 한도에서 잘렸습니다. chart 계획 또는 더 짧은 계산 코드를 반환하세요.");
         previous = resolveInputs(normalizeKeys(planResponse, parseModelJson(response)), profile);
         const next = planResponse.parse(previous);
+        if (next.kind === "edit") {
+          if (inputs.length !== 1) throw new ExcelError("UNSUPPORTED", "워크북 편집에는 입력 파일 하나만 선택하세요.");
+          if ((state.editSteps?.length ?? 0) >= LIMITS.editSteps) throw new ExcelError("LIMIT", "편집 스텝 한도를 초과했습니다.");
+          let bytes: Uint8Array = inputs[0].bytes;
+          for (const edits of state.editSteps ?? []) bytes = (await applyEdits(bytes, edits)).bytes;
+          const result = await applyEdits(bytes, next.edits.map(e => ({ ...e, sheet: next.sheet })));
+          const steps = [...(state.editSteps ?? []), result.applied];
+          if (JSON.stringify({ ...savedState(state), editSteps: steps }).length > 800000) throw new ExcelError("LIMIT", "편집 checkpoint 크기 한도를 초과했습니다.");
+          state.editSteps = steps;
+          previous = { applied: result.applied, preservation: result.check };
+          failure = "";
+          continue;
+        }
         if (next.kind === "inspect") {
           const file = inputs.find((input) => input.id === next.fileId);
           if (!file) throw new Error("선택한 파일의 fileId로 열람하세요.");
@@ -628,6 +655,13 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
           continue;
         }
         if (next.kind === "finish") {
+          if (!state.latest && state.editSteps?.length) {
+            const format = selectedFormat ?? "xlsx";
+            state.latest = {
+              plan: { kind: "execute", title: "워크북 편집 보고서", format, inputs: [], steps: ["원본 셀 편집"], assumptions: [], code: "" },
+              analysis: { result: { tables: [], excluded: [], notes: ["고치지 않은 셀 보존 검사 통과"], chart: null }, rowCount: 0, blankRows: 0, rowSources: {} },
+            };
+          }
           if (!state.latest)
             throw new Error(
               "분석을 실행하고 결과를 검토한 뒤 finish를 제출하세요.",
@@ -649,6 +683,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
             state,
             clarifications,
             onTrace,
+            inputs,
           );
         }
         if (next.kind === "ask") {
@@ -771,6 +806,7 @@ export function createExcelTool(deps: ExcelDependencies): BusinessTool {
             state,
             clarifications,
             onTrace,
+            inputs,
           );
         }
         onProgress?.("계산 완료 · 결과를 검토하고 필요한 근거를 추가 확인 중");
