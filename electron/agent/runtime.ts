@@ -9,13 +9,11 @@ import { businessTools } from "../business/registry.ts";
 import { executeBusinessJob } from "../business/workerClient.ts";
 import { readWorkbookJob } from "../work/reader.ts";
 import { createHash } from "node:crypto";
-import type { AccountCredentials } from "../auth/storage.ts";
-import { accountId } from "../auth/storage.ts";
-import { assertPublicSources } from "../auth/sourcePaths.ts";
+import { assertPublicSources } from "../work/sourcePaths.ts";
 import { WorkSourcesFlow, WORK_SOURCES_ROUTE } from "./workSourcesFlow.ts";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentStreamEvent, MaruStorageSummary } from "../../src/app-types/Agent.types.ts";
+import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import type { WorkflowStartInput } from "./workflows.ts";
 import { Harness } from "./harness.ts";
@@ -24,7 +22,7 @@ import { CanvasFlow } from "./canvas/flow.ts";
 import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE, routeMessage } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
 import { createModelService } from "./modelService.ts";
-import { resolveServiceConnection, serviceConfig } from "./serviceConfig.ts";
+import { requireServiceConnection, serviceConfig } from "./serviceConfig.ts";
 import { asModelClient } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, POLICY_VARIANTS } from "./policy.ts";
 import { loadTelemetrySettings } from "./settings.ts";
@@ -34,7 +32,6 @@ import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
 import { excludedMaruStorages, ensureWorkspace, getRunAction } from "./store.ts";
 import { MaruClient } from "./maru.ts";
 import { MaruAccess } from "./maruAccess.ts";
-import { DEFAULT_TROLLEY_ENDPOINT, TrolleyClient } from "./trolley.ts";
 import { McpConnection, type McpServerConfig } from "./mcp.ts";
 import { ToolRegistry } from "./toolRegistry.ts";
 
@@ -51,10 +48,6 @@ export type AgentRuntime = {
   resumeRun: (runId: string, text: string, files?: WorkFile[]) => void;
   cancelRun: (runId: string) => Promise<void>;
   harness: Harness;
-  /** MARU storages the account can read, with this workspace's on/off state (default on). */
-  maruStorages: (workspaceId: string) => Promise<MaruStorageSummary[]>;
-  downloadMaruFile: (storageId: string, path: string) => Promise<string>;
-  browseMaruFolder: (storageId: string, path: string) => Promise<import("../../src/app-types/Agent.types.ts").FolderListing>;
   telemetry: LangfuseExporter;
   variant: string;
   variants: string[];
@@ -67,7 +60,6 @@ export type AgentRuntime = {
 };
 
 export type RuntimeOptions = {
-  account: AccountCredentials;
   privateRoot: string;
   userData: string;
   /** Directory holding the built utility-process entry points (excel/business/workbook workers). */
@@ -79,7 +71,7 @@ export type RuntimeOptions = {
 };
 
 export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
-  const models = createModelService(options.account.keys);
+  const models = createModelService();
   const harnessModel = asModelClient(models);
   const db = openAgentDb(join(options.userData, "agent.sqlite"));
   ensureWorkspace(db);
@@ -91,18 +83,9 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   // Variant is fixed for the process lifetime so every run in a session lands in one arm.
   const variant = assignVariant(installId, telemetrySettings.variant);
   const policyProfile = POLICY_VARIANTS[variant];
-  const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, accountId: accountId(options.account.email), appVersion: options.appVersion, os: process.platform });
+  const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, appVersion: options.appVersion, os: process.platform });
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
-  const maruConnection = resolveServiceConnection(serviceConfig.maru, {
-    baseUrl: options.account.keys.maru.base_url,
-    apiKey: options.account.keys.maru.api_key,
-  });
-  const trolleyKey = serviceConfig.trolley.apiKey.trim();
-  const trolley = trolleyKey ? new TrolleyClient(
-    trolleyKey,
-    options.appVersion,
-    new URL(serviceConfig.trolley.baseUrl.trim() || DEFAULT_TROLLEY_ENDPOINT.href),
-  ) : undefined;
+  const maruConnection = requireServiceConnection(serviceConfig.maru, "maru");
   const maru = new MaruClient(
     maruConnection.apiKey,
     options.appVersion,
@@ -126,7 +109,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     toolsReady,
     tools: {
       ...(maru ? { maru } : {}),
-      ...(trolley ? { trolley } : {}),
     },
     profiles: {
       retrieval: RETRIEVAL_PROFILE,
@@ -237,12 +219,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     variant,
     variants: Object.keys(POLICY_VARIANTS),
     recordInteractionScore: (runId, kind) => telemetry.score(interactionScore(runId, kind)),
-    downloadMaruFile: (storageId, path) => maru.downloadFolderFile(storageId, path, accessSignal()),
-    browseMaruFolder: (storageId, path) => maru.browseFolder(storageId, path, accessSignal()),
-    async maruStorages(workspaceId) {
-      const excluded = new Set(excludedMaruStorages(db, workspaceId));
-      return (await maru.listStorages(accessSignal())).map((storage) => ({ ...storage, active: !excluded.has(storage.storageId) }));
-    },
     quiesce,
     authorizeThread,
     sourcePath: (path) => maruAccess.sourcePath(path, accessSignal()),
@@ -253,7 +229,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       await toolsReady;
       await Promise.all(additionalServers.map(({ connection }) => connection.close()));
       await maru?.close();
-      await trolley?.close();
       await telemetry.stop();
       db.close();
     },

@@ -159,7 +159,7 @@ export function buildRunTrace(
     score: item.score,
   }));
   const exportObservation = (observation: PolicyTransition["observation"]) => observation?.kind === "external"
-    ? { kind: observation.kind, tool: observation.tool, latencyMs: observation.latencyMs, result: observation.tool === "get_my_capabilities" || observation.tool === "list_operations" || observation.tool.startsWith("trolley/") ? "[TROLLEY_RESULT_OMITTED]" : "[TOOL_RESULT_OMITTED]" }
+    ? { kind: observation.kind, tool: observation.tool, latencyMs: observation.latencyMs, result: "[TOOL_RESULT_OMITTED]" }
     : observation?.kind === "verification"
       ? { ...observation, missingClaims: observation.missingClaims.map((claim) => text(claim)) }
       : observation?.kind === "user"
@@ -170,7 +170,6 @@ export function buildRunTrace(
     selectedMemories: state.selectedMemories.map((memory) => ({ ...memory, id: id(memory.id), content: text(memory.content) })),
     recentMessages: state.recentMessages.map((message) => ({ ...message, content: text(message.content) })),
     maruAvailable: state.maruAvailable,
-    trolleyAvailable: state.trolleyAvailable,
     evidence: exportEvidence(state.evidence),
     signals: state.signals,
     previousDecisions: state.previousDecisions,
@@ -486,7 +485,7 @@ function scoreTrace(score: Score, resource: Record<string, string>, environment:
   }] }] }] };
 }
 
-export type TelemetryIdentity = { installId: string; accountId?: string; appVersion: string; os: string };
+export type TelemetryIdentity = { installId: string; appVersion: string; os: string };
 type OutboxRow = { id: string; kind: "run" | "trace" | "score"; run_id: string | null; payload: string | null; attempts: number };
 type FlushResult = { traces: number; scores: number; error?: string };
 
@@ -512,7 +511,7 @@ export class LangfuseExporter {
   }
 
   userId(): string {
-    return this.identity.accountId ? `account:${this.identity.accountId}` : `install:${hmac(this.identity.installId, "ketchupe-user")}`;
+    return `install:${hmac(this.identity.installId, "ketchupe-user")}`;
   }
 
   resource(): Record<string, string> {

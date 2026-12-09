@@ -103,7 +103,6 @@ export type PolicyState = {
   availableTools?: ToolDescriptor[];
   failedTools?: string[];
   maruAvailable?: boolean;
-  trolleyAvailable?: boolean;
   externalDocuments?: ExternalDocumentRef[];
   recentMessages: Array<{ role: "user" | "assistant"; content: string }>;
   evidence: Evidence[];
@@ -127,8 +126,6 @@ const searchDecision = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("browse_storage"), arguments: browseStorageArguments.optional() }),
   z.object({ tool: z.literal("find_storage"), arguments: findStorageArguments }),
   z.object({ tool: z.literal("read_external_document"), ref_id: z.string(), query: z.string().optional() }),
-  z.object({ tool: z.literal("get_my_capabilities") }),
-  z.object({ tool: z.literal("list_operations") }),
 ]);
 
 export const PolicyDecisionSchema = z.object({
@@ -294,9 +291,6 @@ export function validateDecision(raw: unknown, state: PolicyState, allowedAction
         if (!state.externalDocuments?.some((document) => document.refId === refId)) {
           return invalid("read_external_document requires a known ref_id");
         }
-      }
-      if ((decision.search.tool === "get_my_capabilities" || decision.search.tool === "list_operations") && !state.trolleyAvailable) {
-        return invalid("Trolley is not configured");
       }
       break;
     }

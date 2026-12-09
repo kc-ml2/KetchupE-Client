@@ -19,7 +19,6 @@ const schema = z.strictObject({
   generation: modelRole,
   decision: modelRole,
   maru: connection,
-  trolley: connection,
   telemetry: z.strictObject({
     endpoint: text,
     token: text,
@@ -40,12 +39,12 @@ export function parseServiceConfig(source: string): ServiceConfig {
   return schema.parse(parse(source));
 }
 
-export function resolveServiceConnection(
+export function requireServiceConnection(
   role: ServiceConnectionConfig,
-  fallback: { baseUrl: string; apiKey: string },
+  name: "generation" | "decision" | "maru",
 ): { baseUrl: string; apiKey: string } {
-  return {
-    baseUrl: role.baseUrl.trim() || fallback.baseUrl,
-    apiKey: role.apiKey.trim() || fallback.apiKey,
-  };
+  const baseUrl = role.baseUrl.trim();
+  const apiKey = role.apiKey.trim();
+  if (!baseUrl || !apiKey) throw new Error(`services.config.yaml에 ${name}.baseUrl과 ${name}.apiKey를 설정하세요.`);
+  return { baseUrl, apiKey };
 }

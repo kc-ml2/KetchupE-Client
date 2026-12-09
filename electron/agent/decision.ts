@@ -13,7 +13,7 @@ export type DecisionMessages = { auth: string; http: (status: number) => string;
 export type DecideChoice = (state: Record<string, unknown>, question: ChoiceQuestion, signal: AbortSignal, messages?: Partial<DecisionMessages>) => Promise<ChoiceAnswer>;
 
 const DEFAULT_MESSAGES: DecisionMessages = {
-  auth: "결정 모델 접근이 거부되었습니다. 로그아웃 후 다시 인증하거나 운영자에게 모델 권한을 확인해 주세요.",
+  auth: "결정 모델 접근이 거부되었습니다. services.config.yaml의 decision.apiKey와 모델 권한을 확인해 주세요.",
   http: (status) => `결정 모델 요청이 실패했습니다 (HTTP ${status}).`,
   protocol: "결정 모델의 응답 형식이 올바르지 않습니다.",
   undecided: "결정 모델이 선택지를 고르지 못했습니다.",

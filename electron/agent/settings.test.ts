@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { parseServiceConfig, resolveServiceConnection, serviceConfig } from "./serviceConfig.ts";
+import { parseServiceConfig, requireServiceConnection, serviceConfig } from "./serviceConfig.ts";
 import { loadTelemetrySettings } from "./settings.ts";
 
 const telemetryDefaults = structuredClone(serviceConfig.telemetry);
@@ -18,9 +18,6 @@ decision:
 maru:
   baseUrl: https://maru.example/mcp
   apiKey: maru-key
-trolley:
-  baseUrl: https://trolley.example/mcp
-  apiKey: trolley-key
 telemetry:
   endpoint: ""
   token: ""
@@ -35,8 +32,7 @@ libreOffice:
 it("loads all desktop services from one YAML file", () => {
   expect(serviceConfig.generation.model).toBe("loki");
   expect(serviceConfig.decision.model).toBe("clef-flash");
-  expect(serviceConfig.maru).toEqual({ baseUrl: "", apiKey: "" });
-  expect(serviceConfig.trolley.baseUrl).toBe("https://trolley.ml2-alpha.com/mcp/");
+  expect(serviceConfig.maru).toEqual({ baseUrl: "https://ketchupe.ml2-alpha.com/maru/mcp", apiKey: "" });
   expect(serviceConfig.telemetry.contentMode).toBe("ops");
   expect(serviceConfig.libreOffice.path).toBe("");
 });
@@ -48,11 +44,10 @@ it("accepts direct role settings and defaults omitted role endpoints/keys", () =
   expect(config.maru.baseUrl).toBe("https://maru.example/mcp");
 });
 
-it("resolves direct connections or authenticated-account fallbacks", () => {
-  const fallback = { baseUrl: "https://account.example/mcp", apiKey: "account-key" };
-  expect(resolveServiceConnection({ baseUrl: "", apiKey: "" }, fallback)).toEqual(fallback);
-  expect(resolveServiceConnection({ baseUrl: "https://config.example/mcp", apiKey: "config-key" }, fallback))
+it("requires direct local connection settings without a broker fallback", () => {
+  expect(requireServiceConnection({ baseUrl: "https://config.example/mcp", apiKey: "config-key" }, "maru"))
     .toEqual({ baseUrl: "https://config.example/mcp", apiKey: "config-key" });
+  expect(() => requireServiceConnection({ baseUrl: "", apiKey: "" }, "maru")).toThrow("services.config.yaml");
 });
 
 it("reads telemetry from YAML, with only development overrides for dev:observe", () => {

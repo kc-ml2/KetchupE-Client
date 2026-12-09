@@ -69,7 +69,7 @@ For another MCP server, supply an account-scoped `McpServerConfig` through `Runt
 
 For an application-shipped local lookup, call `ToolRegistry.register` with the same descriptor and an `execute` implementation. Pass the registry to ChatWorkflow. Generic results use `data` for complete execution values and `summary` for bounded, credential-free model context. MCP results produce this summary through `sanitizeMcpResult`; local adapters own their summary contract. Full data is not automatically persisted or inserted into prompts.
 
-[discoveryTools.ts](../electron/agent/discoveryTools.ts) registers MARU and Trolley adapters. Provider-specific downloads, document access checks and citation conversion remain specialized. The legacy policy tool names are accepted for compatibility, while new calls use:
+[discoveryTools.ts](../electron/agent/discoveryTools.ts) registers the MARU adapter. Provider-specific downloads, document access checks and citation conversion remain specialized. The legacy policy tool names are accepted for compatibility, while new calls use:
 
 ```json
 {"action":"SEARCH","search":{"tool":"call_tool","toolId":"catalog/find_products","arguments":{"query":"pump"}}}
@@ -94,7 +94,7 @@ BusinessTool workers do not receive runtime MCP clients: remote dependencies req
 
 Verify connection/list/call; valid, empty, denied, malformed, and timeout responses; natural-language and explicit routing; missing-input prompts; same-run resume; restart recovery; cancellation and late results; secret redaction; and domain golden results. Cover file, pagination, and remote-job boundaries when present. A successful probe proves connectivity, not business correctness.
 
-Run focused tests for the changed integration, then applicable project checks from the [README](../README.md). Existing examples: [harness.test.ts](../electron/agent/harness.test.ts), [router.test.ts](../electron/agent/router.test.ts), [trolley.test.ts](../electron/agent/trolley.test.ts), and [business/flow.test.ts](../electron/business/flow.test.ts).
+Run focused tests for the changed integration, then applicable project checks from the [README](../README.md). Existing examples: [harness.test.ts](../electron/agent/harness.test.ts), [router.test.ts](../electron/agent/router.test.ts), [maru.test.ts](../electron/agent/maru.test.ts), and [business/flow.test.ts](../electron/business/flow.test.ts).
 
 
 ## Experimental generated Excel analysis

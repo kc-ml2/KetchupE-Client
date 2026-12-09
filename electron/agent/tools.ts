@@ -1,5 +1,4 @@
 import { AgentError, type AgentErrorCode, type ExternalDocumentRef } from "./contracts.ts";
-import type { TrolleyDiscoveryTool } from "./trolley.ts";
 
 export type ExternalCallResult = {
   data?: unknown;
@@ -8,9 +7,8 @@ export type ExternalCallResult = {
   excerpts?: Array<{ document: ExternalDocumentRef; text: string }>;
 };
 
-/** Retrieval surface the harness depends on; every source is remote (MARU / Trolley). */
+/** Retrieval surface the harness depends on; shared documents are remote (MARU). */
 export interface SearchTools {
-  trolley?: { call(tool: TrolleyDiscoveryTool, signal: AbortSignal): Promise<ExternalCallResult> };
   maru?: {
     call(tool: "browse_storage" | "find_storage", args: Record<string, unknown>, signal: AbortSignal): Promise<ExternalCallResult>;
     readDocument(document: ExternalDocumentRef, signal: AbortSignal): Promise<{ document: ExternalDocumentRef; text: string }>;

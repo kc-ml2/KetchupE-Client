@@ -27,7 +27,7 @@ export async function listModels(baseURL: string, apiKey: string, signal?: Abort
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  if (response.status === 401 || response.status === 403) throw new AgentError("MODEL_AUTH", "모델 서버 키가 거부되었습니다. 로그아웃 후 다시 인증해 주세요.");
+  if (response.status === 401 || response.status === 403) throw new AgentError("MODEL_AUTH", "모델 서버 키가 거부되었습니다. services.config.yaml의 generation.apiKey를 확인해 주세요.");
   if (!response.ok) throw new AgentError("MODEL_PROTOCOL", `GET /models failed: ${response.status}`);
   const body = z.object({ data: z.array(z.object({ id: z.string().trim().min(1) })) }).safeParse(await response.json());
   if (!body.success) throw new AgentError("MODEL_PROTOCOL", "모델 목록을 확인하지 못했습니다.");
@@ -50,7 +50,7 @@ export function toModelError(error: unknown): AgentError {
     }
     if (error.statusCode === 400 || error.statusCode === 404) return new AgentError("MODEL_PROTOCOL", agentErrorMessage("MODEL_PROTOCOL", ""));
     const code: AgentErrorCode = error.statusCode === 401 || error.statusCode === 403 ? "MODEL_AUTH" : "MODEL_PROTOCOL";
-    return new AgentError(code, error.statusCode === 401 ? "모델 인증이 만료되었거나 키가 거부되었습니다. 로그아웃 후 다시 인증해 주세요." : error.statusCode === 403 ? "이 모델에 접근할 권한이 없습니다. 운영자에게 확인해 주세요." : `모델 요청이 실패했습니다 (HTTP ${error.statusCode ?? "unknown"}).`);
+    return new AgentError(code, error.statusCode === 401 ? "모델 인증이 만료되었거나 키가 거부되었습니다. services.config.yaml의 generation.apiKey를 확인해 주세요." : error.statusCode === 403 ? "이 모델에 접근할 권한이 없습니다. 운영자에게 확인해 주세요." : `모델 요청이 실패했습니다 (HTTP ${error.statusCode ?? "unknown"}).`);
   }
   return new AgentError("MODEL_PROTOCOL", "모델에 연결하지 못했거나 응답을 처리하지 못했습니다.");
 }

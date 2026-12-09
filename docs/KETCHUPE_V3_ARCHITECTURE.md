@@ -7,15 +7,15 @@ KetchupE is an Electron desktop app for local document search, grounded answers,
 ## Execution boundaries
 
 ```text
-React → email authentication → session-bound preload IPC → request Harness (runtime wires dependencies)
+React → trusted-renderer preload IPC → request Harness (one local runtime)
                             ├─ chat → ChatWorkflow answer / handoff → generation model
-                            ├─ rag → ChatWorkflow → MARU / Trolley / generation model
+                            ├─ rag → ChatWorkflow → MARU / generation model
                             ├─ doc → CanvasFlow → MARU / generation model
                             ├─ work_sources → WorkSourcesFlow → workbook worker
                             ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                             └─ business tool → BusinessFlow → business worker
 
-Local state → accounts/<email-derived account id>/agent.sqlite
+Local state → userData/local/agent.sqlite
 Search data → shared storages remote (MARU); downloaded documents cached per account
 Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 ```
@@ -33,13 +33,13 @@ Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 | Renderer | Conversations, input cards, draft editing, run status | [AgentPage.tsx](../src/Pages/AgentPage.tsx), [components/](../src/Features/Agent/components/), [hooks/](../src/Features/Agent/hooks/) |
 | Persistence / IPC | Migrations, stored state, process boundary validation | [db/](../electron/db/), [ipc/](../electron/ipc/), [app-types/](../src/app-types/) |
 
-Email authentication and credential provisioning live in `electron/auth/`; see [authentication](AUTHENTICATION.md). Only the active login is encrypted with Electron safeStorage. Temporary broker tokens stay in main-process memory. Account runtimes, SQLite, MARU caches, and output folders are isolated; legacy root-level stores are never adopted automatically. IPC calls/events carry a random session ID, and logout drains the old runtime before another account opens. The renderer does not directly access files, databases, or credentials. A workflow owns its lifecycle; a tool performs a bounded operation. MCP is a transport for remote tools, not a workflow engine.
+There is no login, account switch or credential broker. `services.config.yaml` supplies model and MARU endpoints/keys directly. One local runtime owns `userData/local/agent.sqlite`, MARU caches and output folders; legacy `accounts/<email>` and `login.enc` files are not migrated or deleted. IPC verifies the trusted renderer and drains on shutdown. The renderer does not directly access files, databases, or credentials. A workflow owns its lifecycle; a tool performs a bounded operation. MCP is a transport for remote tools, not a workflow engine.
 
 ## Run lifecycle
 
 `Workspace → Thread → Run → Message / Step`. A thread has at most one `running` or `waiting_user` run; there is no global execution queue.
 
-- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `services.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification, Canvas and Excel planning). Each role has independent `baseUrl` and `apiKey` settings; empty values inherit broker credentials. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
+- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `services.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification, Canvas and Excel planning). Each model role and MARU has required direct `baseUrl` and `apiKey` settings; there is no account fallback. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
 - Replies to a waiting run return to its persisted owner. A running run rejects another start; Canvas uses dedicated edit/resume actions.
 - Waiting state survives restart. Runs interrupted while executing are cancelled at startup, not automatically replayed.
 - Each executor owns cancellation and terminal events. The renderer accepts matching run IDs with increasing event sequence numbers.
@@ -90,18 +90,17 @@ Answers stream provisionally before final citation validation. A valid citation 
 ## Remote services and observability
 
 - **MARU:** storage browsing, search and authorized document download. Every accessible storage except those turned off by the person (on by default; turned-off ones too when the question mentions MARU) is searched by `search_documents`: the question is reduced to up to three literal keywords, `find_storage` runs per keyword × storage with `include_content`, and about 1,000 characters around the first hit of the best-matching files become citable evidence. MARU matching is literal (ripgrep over files and pre-extracted PDF/Office/HWP text), not semantic. `read_external_document` reads a discovered document's extracted text without downloading it. Opening a citation re-authorizes the exact document, checks HTTPS/origin/size, and caches the file locally. Signed URLs stay out of prompts and trace.
-- **Trolley:** capability checks and Operation listing only. Listing an Operation does not enable its execution.
 - **Model service:** fixed role configuration and OpenAI-compatible transport. It does not own local state or business calculations.
-- **Telemetry:** local SQLite remains authoritative. The outbox retries delivery to the service-owned gateway; desktop builds do not contain Langfuse secrets. Content modes are `ops`, `redacted_eval`, and `internal_full`; redaction is not a guarantee that all personal data is removed. Trolley content is excluded from central telemetry.
+- **Telemetry:** local SQLite remains authoritative. The outbox retries delivery to the service-owned gateway; desktop builds do not contain Langfuse secrets. Content modes are `ops`, `redacted_eval`, and `internal_full`; redaction is not a guarantee that all personal data is removed. External tool results are excluded from central telemetry.
 
-Generic read-only MCP tools register through `RuntimeOptions.readOnlyMcpServers` with an explicit application-reviewed allowlist. The policy uses `call_tool` with a namespaced ID and schema-validated arguments; MARU/Trolley discovery uses the same executor. All strategies use model selection when tools are registered, so `always-search` and `gated` no longer skip capability selection based on provider-name keywords. This adds policy model calls relative to those fast paths. On failure, the policy can select another suitable tool within the remaining budget; failed tool IDs are excluded for that run. This is bounded replanning, not guaranteed provider equivalence or remote-write failover.
+Generic read-only MCP tools register through `RuntimeOptions.readOnlyMcpServers` with an explicit application-reviewed allowlist. The policy uses `call_tool` with a namespaced ID and schema-validated arguments; MARU discovery uses the same executor. All strategies use model selection when tools are registered, so `always-search` and `gated` no longer skip capability selection based on provider-name keywords. This adds policy model calls relative to those fast paths. On failure, the policy can select another suitable tool within the remaining budget; failed tool IDs are excluded for that run. This is bounded replanning, not guaranteed provider equivalence or remote-write failover.
 
-Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); server semantics live in [maru.ts](../electron/agent/maru.ts) and [trolley.ts](../electron/agent/trolley.ts). Telemetry behavior lives in [telemetry.ts](../electron/agent/telemetry.ts) and [telemetry-gateway.ts](../scripts/telemetry-gateway.ts).
+Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); MARU semantics live in [maru.ts](../electron/agent/maru.ts). Telemetry behavior lives in [telemetry.ts](../electron/agent/telemetry.ts) and [telemetry-gateway.ts](../scripts/telemetry-gateway.ts).
 
 ## Constraints and unfinished validation
 
 - Local storage does not mean offline operation: selected context reaches the generation endpoint and configured telemetry reaches the gateway.
-- Workspace IDs and storage on/off switches are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Real broker/MARU group authorization still requires live integration validation.
+- Workspace IDs and storage on/off switches are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Remote MARU group authorization still requires live integration validation.
 - Filesystem artifacts and SQLite are not one atomic transaction. Source hashes do not preserve old source content. A model alias does not pin an immutable model checkpoint.
 - Outbox delivery is at least once; central deduplication is required. Retry count and outbox storage are not globally bounded. No production throughput, latency SLO, or region-failure guarantee has been established.
 - Arbitrary MCP installation UI, user-supplied code/SKILL execution, multi-agent delegation, and generic remote writes are not implemented.

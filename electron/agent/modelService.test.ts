@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelCallInfo } from "./modelClient.ts";
 import { createModelService, resolveModelRoles } from "./modelService.ts";
 import { createOpenAiCompatibleClient } from "./openAiCompatible.ts";
-import type { ServiceKeys } from "../auth/broker.ts";
 
 vi.mock("./openAiCompatible.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./openAiCompatible.ts")>(),
@@ -15,10 +14,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const keys = { litellm: { base_url: "https://account.example/gateway", api_key: "account-key" }, maru: { base_url: "https://account.example/maru/mcp", api_key: "maru-key" }, mock: false } satisfies ServiceKeys;
 const config = {
-  generation: { model: "loki", baseUrl: "", apiKey: "" },
-  decision: { model: "clef-flash", baseUrl: "", apiKey: "" },
+  generation: { model: "loki", baseUrl: "https://account.example/gateway", apiKey: "account-key" },
+  decision: { model: "clef-flash", baseUrl: "https://account.example/gateway", apiKey: "account-key" },
 };
 const usage = (promptTokens: number): ModelCallInfo => ({ purpose: "canvas", modelAlias: "loki", latencyMs: 1, promptTokens, completionTokens: 2, finishReason: "stop" });
 
@@ -35,19 +33,19 @@ function transport(complete: (options: { onCall?: (info: ModelCallInfo) => void 
 describe("fixed model service", () => {
   it("uses the fixed generation model and account credentials for every generation call", async () => {
     const live = transport();
-    const service = createModelService(keys, config);
+    const service = createModelService(config);
     const signal = new AbortController().signal;
     await service.generation({ prompt: "draft", purpose: "canvas" }, { signal });
     await service.generation({ prompt: "plan", purpose: "excel" }, { signal });
     expect(live.complete).toHaveBeenCalledTimes(2);
     for (const [options] of vi.mocked(createOpenAiCompatibleClient).mock.calls) {
-      expect(options).toMatchObject({ baseUrl: keys.litellm.base_url, apiKey: "account-key", model: "loki" });
+      expect(options).toMatchObject({ baseUrl: config.generation.baseUrl, apiKey: "account-key", model: "loki" });
     }
     expect(service.decisionModel).toBe("clef-flash");
   });
 
   it("resolves independent role endpoints and API keys directly from YAML values", () => {
-    const roles = resolveModelRoles(keys, {
+    const roles = resolveModelRoles({
       generation: { model: "writer", baseUrl: "https://generation.example/v1", apiKey: "generation-key" },
       decision: { model: "router", baseUrl: "https://decision.example", apiKey: "decision-key" },
     });
@@ -61,7 +59,7 @@ describe("fixed model service", () => {
     vi.mocked(createOpenAiCompatibleClient)
       .mockReturnValueOnce({ complete: async () => { vi.mocked(createOpenAiCompatibleClient).mock.calls[0][0].onCall?.(usage(10)); throw new Error("invalid schema"); } } as unknown as ReturnType<typeof createOpenAiCompatibleClient>)
       .mockReturnValueOnce({ complete: async () => { throw new Error("offline"); } } as unknown as ReturnType<typeof createOpenAiCompatibleClient>);
-    const service = createModelService(keys, config);
+    const service = createModelService(config);
     const signal = new AbortController().signal;
     await expect(service.generation({ prompt: "bad schema" }, { signal })).rejects.toThrow("invalid schema");
     expect(service.lastCallFor?.(signal)?.promptTokens).toBe(10);
@@ -78,7 +76,7 @@ describe("fixed model service", () => {
         return input.prompt;
       },
     }) as unknown as ReturnType<typeof createOpenAiCompatibleClient>);
-    const service = createModelService(keys, config);
+    const service = createModelService(config);
     const signal1 = new AbortController().signal;
     const signal2 = new AbortController().signal;
     const pending = service.generation({ prompt: "first" }, { signal: signal1 });
@@ -95,7 +93,7 @@ describe("fixed model service", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       answers: { choice: { type: "choice", choice: "chat", confidence: 1, probabilities: { chat: 1 } } },
     }))));
-    const service = createModelService(keys, {
+    const service = createModelService({
       generation: config.generation,
       decision: { model: "router-fixed", baseUrl: "https://decision.example", apiKey: "decision-key" },
     });

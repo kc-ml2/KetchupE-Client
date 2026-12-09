@@ -31,22 +31,6 @@ export function registerDiscoveryTools(registry: ToolRegistry, tools: SearchTool
       });
     }
   }
-  if (tools.trolley) {
-    const trolley = tools.trolley;
-    for (const name of ["get_my_capabilities", "list_operations"] as const) {
-      registry.register({
-        id: `trolley/${name}`,
-        description: name === "get_my_capabilities"
-          ? "Discover the current user's access to connected business operations. Use when asked what business operations they can access; no provider name is needed. Does not execute operations."
-          : "List available business operations and their inputs after checking current access. Use when asked which automated business tasks are available. Discovery only: cannot execute operations. An empty list does not prove a lack of administrator access.",
-        inputSchema: { type: "object", properties: {}, additionalProperties: false },
-        execute: async (_args, signal) => {
-          const result = await trolley.call(name, signal);
-          return { ...result, data: result.data ?? result.summary };
-        },
-      });
-    }
-  }
 }
 
 /** Legacy decisions remain readable for waiting runs and existing evaluation fixtures. */
@@ -55,8 +39,6 @@ export function discoveryCall(search: NonNullable<PolicyDecision["search"]>): { 
     case "call_tool": return search;
     case "browse_storage":
     case "find_storage": return { toolId: `maru/${search.tool}`, arguments: search.arguments ?? {} };
-    case "get_my_capabilities":
-    case "list_operations": return { toolId: `trolley/${search.tool}`, arguments: {} };
     default: return undefined;
   }
 }

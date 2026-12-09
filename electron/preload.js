@@ -1,8 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // v3 local RAG agent API — narrow surface, no paths or secrets cross this bridge.
-function agentAPI(sessionId) {
-  const invoke = (channel, ...args) => ipcRenderer.invoke(channel, sessionId, ...args);
+function agentAPI() {
+  const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
   return {
   submitBusinessInput: (runId, actionId, input) => invoke('business:submit', runId, actionId, input),
   findBusinessSources: (runId, actionId, input) => invoke('business:findSources', runId, actionId, input),
@@ -36,15 +36,12 @@ function agentAPI(sessionId) {
   cancelRun: (runId) => invoke('agent:cancelRun', runId),
   switchWorkflow: (runId, text, mode) => invoke('agent:switchWorkflow', runId, text, mode),
   onAgentEvent: (listener) => {
-    const handler = (_event, payload) => { if (payload.sessionId === sessionId) listener(payload.event); };
+    const handler = (_event, event) => listener(event);
     ipcRenderer.on('agent:event', handler);
     return () => ipcRenderer.removeListener('agent:event', handler);
   },
   recordInteraction: (runId, kind) => invoke('agent:recordInteraction', runId, kind),
   openCitation: (runId, evidenceId) => invoke('agent:openCitation', runId, evidenceId),
-
-  listMaruStorages: (workspaceId) => invoke('maru:listStorages', workspaceId),
-  setMaruStorageActive: (workspaceId, storageId, active) => invoke('maru:setStorageActive', workspaceId, storageId, active),
 
   listMemories: (workspaceId) => invoke('agent:listMemories', workspaceId),
   addMemory: (workspaceId, input) => invoke('agent:addMemory', workspaceId, input),
@@ -56,22 +53,9 @@ function agentAPI(sessionId) {
   startCanvas: (input) => invoke('canvas:start', input),
   canvasEdit: (runId, op, displayText) => invoke('canvas:edit', runId, op, displayText),
   canvasAnchorChoice: (runId, choice) => invoke('canvas:anchorChoice', runId, choice),
-  canvasUploadReference: (runId) => invoke('canvas:uploadReference', runId),
   loadCanvas: (runId) => invoke('canvas:load', runId),
   openCanvasSource: (canvasId, documentId) => invoke('canvas:openSource', canvasId, documentId),
 };
 }
 
-contextBridge.exposeInMainWorld('authAPI', {
-  getState: () => ipcRenderer.invoke('auth:getState'),
-  requestCode: (email) => ipcRenderer.invoke('auth:requestCode', email),
-  verifyCode: (code) => ipcRenderer.invoke('auth:verifyCode', code),
-  retry: () => ipcRenderer.invoke('auth:retry'),
-  logout: () => ipcRenderer.invoke('auth:logout'),
-  onChange: (listener) => {
-    const handler = (_event, state) => listener(state);
-    ipcRenderer.on('auth:changed', handler);
-    return () => ipcRenderer.removeListener('auth:changed', handler);
-  },
-  agent: (sessionId) => agentAPI(sessionId),
-});
+contextBridge.exposeInMainWorld('agentAPI', agentAPI());

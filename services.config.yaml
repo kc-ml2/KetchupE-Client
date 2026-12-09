@@ -1,23 +1,18 @@
 # 데스크톱 앱의 서비스 연결 설정. 모델 ID는 고정이며 실패 시 다른 모델로 바꾸지 않습니다.
-# generation/decision/maru의 빈 주소·키는 로그인 계정이 broker에서 받은 값을 사용합니다.
+# 모든 주소와 키를 직접 설정합니다. 로그인·broker·계정 fallback은 사용하지 않습니다.
 generation:
   model: loki
-  baseUrl: ""
+  baseUrl: https://ketchupe.ml2-alpha.com/gateway
   apiKey: ""
 
 decision:
   model: clef-flash
-  baseUrl: ""
+  baseUrl: https://ketchupe.ml2-alpha.com/gateway
   apiKey: ""
 
 # MCP endpoint는 입력한 URL을 그대로 사용합니다. OpenAI용 /v1 정규화를 적용하지 않습니다.
 maru:
-  baseUrl: ""
-  apiKey: ""
-
-# 키가 비어 있으면 Trolley 연결을 만들지 않습니다.
-trolley:
-  baseUrl: https://trolley.ml2-alpha.com/mcp/
+  baseUrl: https://ketchupe.ml2-alpha.com/maru/mcp
   apiKey: ""
 
 # 데스크톱의 OTLP outbox 전송 설정. endpoint가 비어 있으면 전송하지 않습니다.

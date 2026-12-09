@@ -1,24 +1,23 @@
-import type { ServiceKeys } from "../auth/broker.ts";
 import { decideChoice } from "./decision.ts";
-import { serviceConfig, resolveServiceConnection, type ModelConfig } from "./serviceConfig.ts";
+import { serviceConfig, requireServiceConnection, type ModelConfig } from "./serviceConfig.ts";
 import type { GenerationInput, ModelCallInfo, ModelService, StructuredGenerationInput } from "./modelClient.ts";
 import { createOpenAiCompatibleClient } from "./openAiCompatible.ts";
 
 export type ModelRoleSettings = { baseUrl: string; apiKey: string; model: string };
 export type ResolvedModelRoles = { generation: ModelRoleSettings; decision: ModelRoleSettings };
 
-/** Role overrides win; empty endpoint/key settings inherit the authenticated account's existing credentials. */
-export function resolveModelRoles(keys: ServiceKeys, config: ModelConfig = serviceConfig): ResolvedModelRoles {
-  const resolve = (role: ModelConfig["generation"]): ModelRoleSettings => ({
+/** Direct role settings only; there is no broker, account fallback or model discovery. */
+export function resolveModelRoles(config: ModelConfig = serviceConfig): ResolvedModelRoles {
+  const resolve = (role: ModelConfig["generation"], name: "generation" | "decision"): ModelRoleSettings => ({
     model: role.model,
-    ...resolveServiceConnection(role, { baseUrl: keys.litellm.base_url, apiKey: keys.litellm.api_key }),
+    ...requireServiceConnection(role, name),
   });
-  return { generation: resolve(config.generation), decision: resolve(config.decision) };
+  return { generation: resolve(config.generation, "generation"), decision: resolve(config.decision, "decision") };
 }
 
 /** Fixed generation/decision functions for one authenticated account. No model discovery or alias fallback occurs on calls. */
-export function createModelService(keys: ServiceKeys, config: ModelConfig = serviceConfig): ModelService {
-  const roles = resolveModelRoles(keys, config);
+export function createModelService(config: ModelConfig = serviceConfig): ModelService {
+  const roles = resolveModelRoles(config);
   const lastCalls = new WeakMap<AbortSignal, ModelCallInfo>();
   const self = {
     lastCall: undefined as ModelCallInfo | undefined,

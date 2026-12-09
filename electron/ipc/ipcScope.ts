@@ -1,22 +1,22 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 
-/** A handler retains its original runtime until drained; old renderer calls never enter a new account. */
-export class SessionScope {
+/** One local runtime's IPC surface; there is no login, account switch or session id. */
+export class IpcScope {
   private active = true;
   private readonly channels: string[] = [];
   private readonly pending = new Set<Promise<unknown>>();
 
-  constructor(readonly id: string, private readonly trusted: (event: IpcMainInvokeEvent) => boolean) {}
+  constructor(private readonly trusted: (event: IpcMainInvokeEvent) => boolean) {}
 
   assertActive = (): void => {
-    if (!this.active) throw new Error("로그인 세션이 종료되었습니다.");
+    if (!this.active) throw new Error("로컬 에이전트가 종료되었습니다.");
   };
 
   handle: typeof ipcMain.handle = (channel, listener) => {
     this.channels.push(channel);
-    ipcMain.handle(channel, (event, sessionId: unknown, ...args: unknown[]) => {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
       this.assertActive();
-      if (sessionId !== this.id || !this.trusted(event)) throw new Error("로그인이 필요합니다.");
+      if (!this.trusted(event)) throw new Error("허용되지 않은 요청입니다.");
       const task = Promise.resolve().then(() => { this.assertActive(); return listener(event, ...args); }).then((result: unknown) => {
         this.assertActive();
         return result;

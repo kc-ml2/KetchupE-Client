@@ -50,13 +50,6 @@ export type RunKind = string;
 export type RunAction = { id: string; type: "work_sources"; title: string; question: string } | BusinessAction;
 export type StartRunResult = { runId: string; kind: RunKind; action?: RunAction; status?: RunStatus };
 
-export type DocumentSearchStatus = "searchable" | "pending" | "analyzing" | "failed" | "ignored";
-export type FolderEntry = { counts?: { searchable: number; failed: number }; searchStatus?: DocumentSearchStatus; statusReason?: string; name: string; path: string; kind: "directory" | "file"; size?: number; modifiedAt?: string };
-export type FolderListing = { entries: FolderEntry[]; truncated: boolean };
-export type FolderLocation = { kind: "local" | "maru"; id: string; path: string };
-
-export type MaruStorageSummary = { storageId: string; name: string; active: boolean };
-
 export type MemoryKind = "preference" | "fact" | "task";
 export type MemoryStatus = "pending" | "confirmed";
 export type Memory = {
@@ -112,8 +105,6 @@ export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
   recordInteraction(runId: string, kind: InteractionKind): Promise<void>;
   openCitation(runId: string, evidenceId: string): Promise<void>;
 
-  listMaruStorages(workspaceId: string): Promise<MaruStorageSummary[]>;
-  setMaruStorageActive(workspaceId: string, storageId: string, active: boolean): Promise<void>;
   listMemories(workspaceId: string): Promise<Memory[]>;
   addMemory(workspaceId: string, input: MemoryInput): Promise<void>;
   updateMemory(id: string, input: MemoryInput): Promise<void>;

@@ -24,7 +24,7 @@ Above the input box you can see running and waiting tasks, and continue, stop, o
 ```text
 React UI → typed preload IPC → request Harness (created by the account runtime)
                                ├─ chat → ChatWorkflow → generation model (OpenAI-compatible)
-                               ├─ rag → ChatWorkflow → MARU / Trolley / generation model
+                               ├─ rag → ChatWorkflow → MARU / generation model
                                ├─ doc → CanvasFlow → MARU / generation model
                                ├─ work_sources → source connection and mapping / workbook worker
                                ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
@@ -57,19 +57,18 @@ npx vitest run               # run tests once
 npm run typecheck:electron
 ```
 
-After company email authentication, the app receives per-user model-gateway and MARU keys from the credential broker. Development runs use the same login; shared service keys are never injected into the app. See [authentication and credentials](docs/AUTHENTICATION.md) for authentication, storage, account isolation and operational checks.
+KetchupE is a local single-user app with no login or credential broker. Configure model and MARU connections directly in `services.config.yaml`; the main process reads only that file. Local data is stored under `userData/local/`.
 
-All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU, Trolley, telemetry and the optional LibreOffice path. Empty generation/decision/MARU endpoints or keys fall back to email-authentication credentials. The desktop main process does not load `.env`; standalone model/MARU/Trolley diagnostics read the same YAML file. The separate telemetry gateway's `LANGFUSE_*` settings remain server-process environment variables.
+All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU, telemetry and the optional LibreOffice path. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. The separate telemetry gateway's `LANGFUSE_*` settings remain server-process environment variables.
 
 ```bash
 npm run smoke:models
 npm run probe:maru
-npm run probe:trolley
 ```
 
-`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each model role has independent `baseUrl` and `apiKey` settings, defaulting to the logged-in account's broker values. MARU and Trolley MCP URLs are used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
+`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
-To switch accounts, log out and authenticate again. MARU currently supports storage browsing and search with cited content, plus document text reading and download; Trolley supports capability and Operation listing. Trolley Operation execution is not connected. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
+MARU currently supports storage browsing and search with cited content, plus document text reading and download. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 
 ## Finding code
 
@@ -77,7 +76,7 @@ To switch accounts, log out and authenticate again. MARU currently supports stor
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workflow routing and registration          | [router.ts](electron/agent/router.ts), [workflows.ts](electron/agent/workflows.ts), [runtime.ts](electron/agent/runtime.ts)                                   |
 | RAG decisions, execution and evidence      | [policy.ts](electron/agent/policy.ts), [chatWorkflow.ts](electron/agent/chatWorkflow.ts), [tools.ts](electron/agent/tools.ts)                                           |
-| MCP connections and per-server adapters    | [mcp.ts](electron/agent/mcp.ts), [maru.ts](electron/agent/maru.ts), [trolley.ts](electron/agent/trolley.ts)                                                   |
+| MCP connections and the MARU adapter     | [mcp.ts](electron/agent/mcp.ts), [maru.ts](electron/agent/maru.ts)                                                                                             |
 | Document drafting and editing              | [canvas/flow.ts](electron/agent/canvas/flow.ts)                                                                                                               |
 | Adding an Excel business task              | [business/contracts.ts](electron/business/contracts.ts), [business/registry.ts](electron/business/registry.ts), [business/flow.ts](electron/business/flow.ts) |
 | Natural-language Excel work (`excel_work`) | [excel/](electron/excel/), [excel.worker.ts](electron/workers/excel.worker.ts)                                                                                |
@@ -87,9 +86,9 @@ To switch accounts, log out and authenticate again. MARU currently supports stor
 
 ## Data and operational boundaries
 
-- `agent.sqlite` is the source of truth for conversations, runs, memory, traces and business inputs. Downloaded shared documents are cached under `userData/accounts/<account id>/mcp-cache`. The renderer never accesses files, the database or keys directly; it uses typed IPC.
+- `agent.sqlite` is the source of truth for conversations, runs, memory, traces and business inputs. Downloaded shared documents are cached under `userData/local/mcp-cache`. The renderer never accesses files, the database or keys directly; it uses typed IPC.
 - Local storage does not mean fully offline. Selected evidence and conversations go to the configured generation endpoint, and observability data goes to the OTLP gateway according to the configured content mode.
-- Business source XLSX files are read locally and never modified. Validated results are saved as new files in `userData/accounts/<account id>/business-output`. Keeping copies of sources and automatically cleaning up result files when a conversation is deleted are not currently guaranteed.
+- Business source XLSX files are read locally and never modified. Validated results are saved as new files in `userData/local/business-output`. Keeping copies of sources and automatically cleaning up result files when a conversation is deleted are not currently guaranteed.
 - Storage on/off switches are not an ACL. Access is rechecked when a conversation that used MARU documents is loaded or reused, and when a cited original is opened. Content already shown on screen, or copied or exported by the user, cannot be remotely erased.
 - Central collection uses [telemetry-gateway.ts](scripts/telemetry-gateway.ts). The desktop app contains no Langfuse secret. The default `ops` mode HMACs free text and identifiers but does not guarantee removal of all personal data.
 - There is no automatic installation of arbitrary MCP servers, no external code or SKILL execution, no multi-agent delegation and no global execution queue. Installer signing, fresh-install verification and external benchmark evaluation and promotion are separate scopes.

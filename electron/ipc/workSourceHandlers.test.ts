@@ -7,7 +7,7 @@ import { join } from "node:path";
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openAgentDb } from "../db/openAgentDb.ts";
-import { assertPublicSources } from "../auth/sourcePaths.ts";
+import { assertPublicSources } from "../work/sourcePaths.ts";
 import { extractRows, inspectWorkbook, loadWorkbook } from "../work/mapping.ts";
 import type { WorkbookJob } from "../work/reader.ts";
 import type { AgentRuntime } from "../agent/runtime.ts";

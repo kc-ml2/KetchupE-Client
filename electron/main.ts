@@ -1,7 +1,6 @@
 // Desktop service connections are bundled from services.config.yaml; no .env is loaded into the main process.
 import {
   app,
-  ipcMain,
   type IpcMainInvokeEvent,
   BrowserWindow,
   Tray,
@@ -11,11 +10,7 @@ import {
   Notification,
   type MessageBoxOptions,
 } from "electron";
-import { randomUUID } from "node:crypto";
-import { AuthSession } from "./auth/session.ts";
-import { CredentialBroker } from "./auth/broker.ts";
-import { CredentialStore, accountDirectory } from "./auth/storage.ts";
-import { SessionScope } from "./ipc/sessionScope.ts";
+import { IpcScope } from "./ipc/ipcScope.ts";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -24,7 +19,7 @@ const { autoUpdater } = electronUpdater;
 import { registerAgentHandlers } from "./ipc/agentHandlers.ts";
 import { registerWorkSourceHandlers } from "./ipc/workSourceHandlers.ts";
 import { startAgentRuntime, type AgentRuntime } from "./agent/runtime.ts";
-import { validateAccountModels } from "./agent/validateModels.ts";
+import { validateConfiguredModels } from "./agent/validateModels.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,8 +33,7 @@ app.setName(PRODUCT_NAME);
 let mainWindow: BrowserWindow | null = null;
 let agentRuntime: AgentRuntime | null = null;
 let stoppingRuntime: Promise<void> | undefined;
-let scope: SessionScope | null = null;
-let auth: AuthSession | null = null;
+let scope: IpcScope | null = null;
 let tray: Tray | null = null;
 let appIconPath: string | undefined;
 let isQuitting = false;
@@ -295,22 +289,27 @@ function stopPeriodicUpdateChecks() {
   updateCheckInterval = undefined;
 }
 
-// One process per userData: two instances would share login.enc and SQLite.
+// One process per userData: two instances would share the local SQLite database and runtime.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
 app.on("second-instance", () => { if (app.isReady()) createWindow(); });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primaryInstance) return;
   appIconPath = resolveIconPath();
   if (process.platform === "darwin" && appIconPath) {
     app.dock?.setIcon(appIconPath);
   }
 
-  setupAuth();
+  try {
+    await startLocalAgent();
+  } catch (error) {
+    dialog.showErrorBox("서비스 설정 오류", error instanceof Error ? error.message : String(error));
+    app.exit(1);
+    return;
+  }
   createWindow();
   createTray();
-  void auth?.restore();
   setupAutoUpdater();
 
   app.on("activate", () => {
@@ -353,45 +352,21 @@ function stopLocalAgent(): Promise<void> {
   return stoppingRuntime;
 }
 
-function setupAuth() {
+async function startLocalAgent() {
+  if (agentRuntime || scope) throw new Error("Local agent is already active");
   const root = app.getPath("userData");
-  auth = new AuthSession(new CredentialBroker(), new CredentialStore(root), {
-    activate: async (account) => {
-      if (agentRuntime || scope) throw new Error("Previous account is still active");
-      await validateAccountModels(account.keys);
-      const sessionId = randomUUID();
-      const currentScope = new SessionScope(sessionId, trustedSender);
-      scope = currentScope;
-      agentRuntime = startAgentRuntime({
-        account,
-        privateRoot: root,
-        userData: accountDirectory(root, account.email),
-        workerDir: __dirname,
-        appVersion: app.getVersion(),
-        emitAgentEvent: (event) => {
-          if (auth?.getState().sessionId === sessionId) broadcast("agent:event", { sessionId, event });
-        },
-      });
-      registerAgentHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
-      registerWorkSourceHandlers(agentRuntime, path.join(__dirname, "workbook.worker.js"), currentScope.handle, currentScope.assertActive);
-      return sessionId;
-    },
-    deactivate: stopLocalAgent,
-  }, (state) => {
-    if (state.phase === "signing_out") scope?.block();
-    broadcast("auth:changed", state);
+  await validateConfiguredModels();
+  const currentScope = new IpcScope(trustedSender);
+  agentRuntime = startAgentRuntime({
+    privateRoot: root,
+    userData: path.join(root, "local"),
+    workerDir: __dirname,
+    appVersion: app.getVersion(),
+    emitAgentEvent: (event) => broadcast("agent:event", event),
   });
-  const handle = (channel: string, listener: (...args: unknown[]) => unknown) => {
-    ipcMain.handle(channel, (event, ...args: unknown[]) => {
-      if (!trustedSender(event)) throw new Error("허용되지 않은 요청입니다.");
-      return listener(...args);
-    });
-  };
-  handle("auth:getState", () => auth!.getState());
-  handle("auth:requestCode", (email) => auth!.requestCode(typeof email === "string" ? email : ""));
-  handle("auth:verifyCode", (code) => auth!.verifyCode(typeof code === "string" ? code : ""));
-  handle("auth:retry", () => auth!.retry());
-  handle("auth:logout", () => auth!.logout());
+  scope = currentScope;
+  registerAgentHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
+  registerWorkSourceHandlers(agentRuntime, path.join(__dirname, "workbook.worker.js"), currentScope.handle, currentScope.assertActive);
 }
 
 app.on("window-all-closed", () => {
@@ -405,10 +380,10 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (shutdownStarted) return;
   shutdownStarted = true;
-  // App exit preserves the encrypted login; explicit logout removes it.
+  // Local runtime shutdown drains IPC and workers; app data stays on disk.
   scope?.block();
   // An open native dialog can block the drain; never let it keep the app from quitting.
   // SQLite and the telemetry outbox are durable across an abrupt exit.
-  void Promise.race([auth ? auth.shutdown() : stopLocalAgent(), new Promise((resolve) => setTimeout(resolve, 10_000))])
+  void Promise.race([stopLocalAgent(), new Promise((resolve) => setTimeout(resolve, 10_000))])
     .finally(() => app.exit());
 });

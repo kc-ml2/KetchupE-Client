@@ -6,18 +6,13 @@ import { scriptServiceConfig } from "./loadServiceConfig.ts";
 import { createModelService } from "../electron/agent/modelService.ts";
 import { validateDecision, type PolicyState } from "../electron/agent/contracts.ts";
 import { DEFAULT_POLICY_PROFILE, POLICY_SYSTEM } from "../electron/agent/policy.ts";
-import { DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 
 const role = scriptServiceConfig.generation;
 if (!role.apiKey) {
   console.error("services.config.yaml generation.apiKey is required");
   process.exit(2);
 }
-const models = createModelService({
-  litellm: { base_url: role.baseUrl || DEFAULT_MODEL_BASE_URL, api_key: role.apiKey },
-  maru: { base_url: "https://ketchupe.ml2-alpha.com/maru/mcp", api_key: "unused" },
-  mock: false,
-}, scriptServiceConfig);
+const models = createModelService(scriptServiceConfig);
 console.log("0 fixed generation model:", models.generationModel);
 const client = asModelClient(models);
 

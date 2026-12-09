@@ -34,12 +34,12 @@ function maruFixture(): NonNullable<SearchTools["maru"]> {
 const db = openAgentDb(":memory:");
 const workspace = ensureWorkspace(db);
 
-function harness(script: FixtureScript, events: AgentStreamEvent[] = [], policy: PolicyProfile = DEFAULT_POLICY_PROFILE, maru?: NonNullable<SearchTools["maru"]> | null, trolley?: SearchTools["trolley"], toolRegistry?: ToolRegistry) {
+function harness(script: FixtureScript, events: AgentStreamEvent[] = [], policy: PolicyProfile = DEFAULT_POLICY_PROFILE, maru?: NonNullable<SearchTools["maru"]> | null, toolRegistry?: ToolRegistry) {
   return new ChatWorkflow({
     db,
     model: createFixtureClient(script),
     toolRegistry,
-    tools: { ...(maru === null ? {} : { maru: maru ?? maruFixture() }), ...(trolley ? { trolley } : {}) },
+    tools: { ...(maru === null ? {} : { maru: maru ?? maruFixture() }) },
     profiles: { retrieval: {}, policy, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } },
     emit: (event) => events.push(event),
   });
@@ -75,28 +75,6 @@ describe("chat workflow", () => {
     expect(transitions(db, handle.runId).map((transition) => transition.decision.action)).toEqual(["ANSWER"]);
     expect(buildAnswerMessages({ userGoal: "사내 규정", context: "", evidence: [] }).system).toBe(ANSWER_SYSTEM);
   });
-  it.each(["llm", "gated", "always-search"] as const)("offers capabilities without a provider-name trigger under %s", async (strategy) => {
-    const thread = createThread(db, workspace.id);
-    let decisions = 0;
-    const calls: string[] = [];
-    const handle = harness({
-      decide: (state) => {
-        const prompt = buildPolicyMessages(state, DEFAULT_POLICY_PROFILE);
-        expect(prompt.prompt).toContain("List available business operations");
-        expect(state.userGoal).toBe("어떤 업무를 자동화할 수 있어?");
-        return decisions++ === 0
-          ? { ...base, action: "SEARCH", reasonCode: "MISSING_EVIDENCE", search: { tool: "call_tool", toolId: "trolley/list_operations", arguments: {} } }
-          : answer;
-      },
-      answer: "조회 가능한 업무 목록입니다.",
-    }, [], { ...DEFAULT_POLICY_PROFILE, strategy }, undefined, {
-      call: async (tool) => { calls.push(tool); return { summary: "available operations", documents: [] }; },
-    }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "어떤 업무를 자동화할 수 있어?" });
-    await handle.done;
-    expect(getRun(db, handle.runId).status).toBe("completed");
-    expect(calls).toEqual(["list_operations"]);
-  });
-
   it("replans a failed read through another registered provider without retrying the failed tool or exporting its data", async () => {
     const registry = new ToolRegistry();
     const primary = vi.fn(async () => { throw new AgentError("TOOL_UNAVAILABLE", "offline"); });
@@ -121,7 +99,7 @@ describe("chat workflow", () => {
         return answer;
       },
       answer: (input) => { expect(input.context).toContain("private-product-result"); return "private-final-answer"; },
-    }, [], { ...DEFAULT_POLICY_PROFILE, strategy: "always-search" }, null, undefined, registry)
+    }, [], { ...DEFAULT_POLICY_PROFILE, strategy: "always-search" }, null, registry)
       .startRun({ workspaceId: workspace.id, threadId: thread.id, text: "Find product pricing" });
     await handle.done;
     expect(getRun(db, handle.runId).status).toBe("completed");
@@ -146,28 +124,6 @@ describe("chat workflow", () => {
     expect(getRun(db, handle.runId).status).toBe("completed");
     expect(db.prepare("SELECT path FROM citations WHERE run_id = ?").get(handle.runId)).toMatchObject({ path: "maru:remote-excerpt" });
     expect(loadThread(db, thread.id).messages.at(-1)?.citations).toMatchObject([{ evidenceId: "e1", title: "leave.pdf" }]);
-  });
-
-  it.each(["llm", "gated", "always-search"] as const)("uses Trolley capabilities instead of local search for %s policy", async (strategy) => {
-    const thread = createThread(db, workspace.id);
-    const calls: string[] = [];
-    let context = "";
-    const handle = harness({
-      decide: [{ ...base, action: "SEARCH", reasonCode: "MISSING_EVIDENCE", search: { tool: "get_my_capabilities" } }, answer],
-      answer: (input) => { context = input.context; return "Trolley 연결이 준비되었습니다."; },
-    }, [], { ...DEFAULT_POLICY_PROFILE, strategy }, undefined, {
-      call: async (tool) => { calls.push(tool); return { summary: '{"role":"developer"}', documents: [] }; },
-    }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "Trolley에서 무엇을 할 수 있어?" });
-    await handle.done;
-    expect(calls).toEqual(["get_my_capabilities"]);
-    expect(getRun(db, handle.runId).status).toBe("completed");
-    expect(context).toContain('trolley/get_my_capabilities result (untrusted data)');
-    expect(transitions(db, handle.runId)[0].state.trolleyAvailable).toBe(true);
-    expect(transitions(db, handle.runId)[0].observation).toMatchObject({ kind: "external", tool: "get_my_capabilities" });
-    const exported = JSON.stringify(buildRunTrace(db, handle.runId, { userId: "test", identityKey: "test", contentMode: "internal_full", environment: "test", tenantId: "test", resource: {} })?.payload);
-    expect(exported).toContain("[TROLLEY_RESULT_OMITTED]");
-    expect(exported).not.toContain('"role":"developer"');
-    expect(exported).not.toContain("Trolley 연결이 준비되었습니다.");
   });
 
   it("allows one schema repair while counting both attempts against the model budget", async () => {
@@ -445,7 +401,7 @@ describe("chat workflow", () => {
 
   it("keeps an answer that cites none of the retrieved evidence", async () => {
     const thread = createThread(db, workspace.id);
-    const handle = harness({ decide: [search("연차"), answer], answer: "연결된 MCP는 MARU와 Trolley입니다." }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "어떤 MCP가 연결돼 있어?" });
+    const handle = harness({ decide: [search("연차"), answer], answer: "연결된 MCP는 MARU입니다." }).startRun({ workspaceId: workspace.id, threadId: thread.id, text: "어떤 MCP가 연결돼 있어?" });
     await handle.done;
     expect(getRun(db, handle.runId).status).toBe("completed");
   });

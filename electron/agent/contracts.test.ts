@@ -25,14 +25,6 @@ describe("validateDecision", () => {
     expect(validateDecision(decision, { ...enabled, remaining: { ...state.remaining, searches: 0 } })).toMatchObject({ code: "BUDGET_EXCEEDED" });
   });
 
-  it("allows Trolley discovery only when configured and rejects execution tools", () => {
-    const decision = { ...base, action: "SEARCH", search: { tool: "get_my_capabilities" } };
-    expect(validateDecision(decision, state)).toMatchObject({ ok: false, code: "INVALID_DECISION" });
-    expect(validateDecision(decision, { ...state, trolleyAvailable: true }).ok).toBe(true);
-    expect(validateDecision({ ...decision, search: { tool: "list_operations" } }, { ...state, trolleyAvailable: true }).ok).toBe(true);
-    expect(validateDecision({ ...decision, search: { tool: "execute" } }, { ...state, trolleyAvailable: true }).ok).toBe(false);
-    expect(validateDecision(decision, { ...state, trolleyAvailable: true, remaining: { ...state.remaining, searches: 0 } })).toMatchObject({ ok: false, code: "BUDGET_EXCEEDED" });
-  });
 
   it("accepts a valid search", () => {
     const result = validateDecision({ ...base, action: "SEARCH", search: { tool: "search_documents", query: "연차" } }, state);
