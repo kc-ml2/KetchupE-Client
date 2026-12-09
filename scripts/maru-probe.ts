@@ -1,13 +1,13 @@
 // Verifies the current MARU MCP connection without printing credentials or signed URLs.
-// Usage: npm run probe:maru            (reads MARU_API_TOKEN from .env)
+// Usage: npm run probe:maru            (reads services.config.yaml)
 //        npm run probe:maru -- find_storage '{"query":"연차"}'
-import "dotenv/config";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { DEFAULT_MARU_ENDPOINT, normalizeMaruFindResult, sanitizeMaruResult } from "../electron/agent/maru.ts";
+import { scriptServiceConfig } from "./loadServiceConfig.ts";
 
-const token = process.env.MARU_API_TOKEN?.trim();
+const token = scriptServiceConfig.maru.apiKey.trim();
 if (!token) {
-  console.error("MARU_API_TOKEN is required (.env 또는 환경변수)");
+  console.error("services.config.yaml의 maru.apiKey가 필요합니다.");
   process.exit(2);
 }
 
@@ -17,7 +17,7 @@ if (tool !== "browse_storage" && tool !== "find_storage") {
   process.exit(2);
 }
 const args = JSON.parse(rawArgs) as Record<string, unknown>;
-const endpoint = new URL(process.env.MARU_MCP_ENDPOINT?.trim() || DEFAULT_MARU_ENDPOINT.href);
+const endpoint = new URL(scriptServiceConfig.maru.baseUrl.trim() || DEFAULT_MARU_ENDPOINT.href);
 const signal = AbortSignal.timeout(30_000);
 
 const client = new Client({ name: "ketchupe-probe", version: "0.0.0" });

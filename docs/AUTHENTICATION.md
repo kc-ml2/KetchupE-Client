@@ -50,7 +50,7 @@ userData/
 
 ## 배포와 확인
 
-모델 ID는 `llm.config.yaml`에서 `decision.model`, `generation.model`로 고정한다. Clef 호출은 decision(`/v1/systemone`), 나머지 OpenAI-compatible 호출은 generation이다. 각 역할은 독립된 `baseUrl`·`apiKey`를 설정할 수 있으며, 비어 있으면 로그인 broker의 주소·키를 사용한다. `${ENV_VAR}` 형태로 `.env`를 참조할 수 있고 실제 키는 커밋하지 않는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 독립 smoke/probe 스크립트의 환경변수도 같은 이름을 사용한다. Trolley와 telemetry 설정은 이 키 발급 API의 대상이 아니다.
+모델 ID는 `services.config.yaml`에서 `decision.model`, `generation.model`로 고정한다. Clef 호출은 decision(`/v1/systemone`), 나머지 OpenAI-compatible 호출은 generation이다. generation·decision·MARU는 독립된 `baseUrl`·`apiKey`를 설정할 수 있으며, 비어 있으면 로그인 broker의 주소·키를 사용한다. MARU·Trolley MCP URL은 OpenAI `/v1` 정규화 없이 그대로 사용한다. 데스크톱은 `.env`를 읽지 않고 독립 smoke/probe도 같은 YAML을 읽는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 별도 telemetry gateway의 `LANGFUSE_*` 운영 설정과 개발용 `dev:observe` 주입은 서버·로컬 도구의 환경 변수로 남는다.
 
 로컬 검증: Node 22.5 이상에서 `npm test -- --run`, `npm run typecheck:electron`, `npm run build`.
 

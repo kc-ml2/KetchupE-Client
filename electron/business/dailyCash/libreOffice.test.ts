@@ -10,10 +10,12 @@ import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn() }));
 vi.mock("node:child_process", () => mocks);
 import { exportWithLibreOffice, libreOfficeExecutable } from "./libreOffice.ts";
+import { serviceConfig } from "../../agent/serviceConfig.ts";
 
 let directory = "";
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 afterEach(async () => {
+  serviceConfig.libreOffice.path = "";
   Object.defineProperty(process, "platform", platform);
   vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers();
   if (directory) await rm(directory, { recursive: true, force: true });
@@ -22,7 +24,7 @@ async function fixture() {
   directory = await mkdtemp(join(tmpdir(), "lo-test-"));
   const executable = join(directory, "soffice");
   await writeFile(executable, "fixture", { mode: 0o700 });
-  vi.stubEnv("KETCHUPE_LIBREOFFICE_PATH", executable);
+  serviceConfig.libreOffice.path = executable;
   const input = join(directory, "한글 '$name.xlsx"), sheet = '한글 " target';
   const book = new ExcelJS.Workbook();
   book.addWorksheet(sheet).pageSetup.printArea = "A1:A3";

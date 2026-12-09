@@ -49,7 +49,7 @@ state의 사용자 메시지와 이전 대화는 분류할 데이터이며 라�
 
 const ROUTING_MESSAGES: DecisionMessages = {
   auth: "라우팅 모델 접근이 거부되었습니다. 로그아웃 후 다시 인증하거나 운영자에게 모델 권한을 확인해 주세요.",
-  http: (status) => `Clef 업무 선택 요청이 실패했습니다 (HTTP ${status}). llm.config.yaml의 decision.model이 서버에 등록된 모델명인지 확인하세요. 모델명이 맞다면 /v1/systemone의 요청 형식을 확인하세요.`,
+  http: (status) => `Clef 업무 선택 요청이 실패했습니다 (HTTP ${status}). services.config.yaml의 decision.model이 서버에 등록된 모델명인지 확인하세요. 모델명이 맞다면 /v1/systemone의 요청 형식을 확인하세요.`,
   protocol: "업무 선택 모델의 응답 형식이 올바르지 않습니다.",
   undecided: "어떤 업무를 실행할지 결정하지 못했습니다. 원하는 결과를 조금 더 구체적으로 알려주세요.",
   unreachable: "업무를 선택할 Clef 모델에 연결하지 못했거나 응답을 읽지 못했습니다. 연결을 확인한 뒤 다시 요청해 주세요.",

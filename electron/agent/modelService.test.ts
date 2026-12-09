@@ -13,8 +13,6 @@ vi.mock("./openAiCompatible.ts", async (importOriginal) => ({
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
-  delete process.env.KETCHUPE_GENERATION_BASE_URL;
-  delete process.env.KETCHUPE_GENERATION_API_KEY;
 });
 
 const keys = { litellm: { base_url: "https://account.example/gateway", api_key: "account-key" }, maru: { base_url: "https://account.example/maru/mcp", api_key: "maru-key" }, mock: false } satisfies ServiceKeys;
@@ -48,11 +46,9 @@ describe("fixed model service", () => {
     expect(service.decisionModel).toBe("clef-flash");
   });
 
-  it("resolves independent role endpoints and API keys from environment references", () => {
-    process.env.KETCHUPE_GENERATION_BASE_URL = "https://generation.example/v1";
-    process.env.KETCHUPE_GENERATION_API_KEY = "generation-key";
+  it("resolves independent role endpoints and API keys directly from YAML values", () => {
     const roles = resolveModelRoles(keys, {
-      generation: { model: "writer", baseUrl: "${KETCHUPE_GENERATION_BASE_URL}", apiKey: "${KETCHUPE_GENERATION_API_KEY}" },
+      generation: { model: "writer", baseUrl: "https://generation.example/v1", apiKey: "generation-key" },
       decision: { model: "router", baseUrl: "https://decision.example", apiKey: "decision-key" },
     });
     expect(roles).toEqual({

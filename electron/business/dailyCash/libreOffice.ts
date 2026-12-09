@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { SelectiveWorkbook } from "../../work/selectiveWorkbook.ts";
 import { messageOf } from "../../errors.ts";
+import { serviceConfig } from "../../agent/serviceConfig.ts";
 
 export class LibreOfficeExportError extends Error {}
 
@@ -17,9 +18,10 @@ export async function libreOfficeExecutable() {
   const filenames = process.platform === "win32" ? ["soffice.com", "soffice.exe"] : ["soffice"];
   const directories = process.platform === "darwin" ? ["/Applications/LibreOffice.app/Contents/MacOS", join(homedir(), "Applications/LibreOffice.app/Contents/MacOS")]
     : process.platform === "win32" ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter((p): p is string => !!p).map(p => join(p, "LibreOffice", "program")) : [];
-  const candidates = [...(process.env.KETCHUPE_LIBREOFFICE_PATH ? [process.env.KETCHUPE_LIBREOFFICE_PATH] : []), ...directories.flatMap(dir => filenames.map(file => join(dir, file))), ...(process.env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => filenames.map(file => join(dir, file)))];
+  const configuredPath = serviceConfig.libreOffice.path.trim();
+  const candidates = [...(configuredPath ? [configuredPath] : []), ...directories.flatMap(dir => filenames.map(file => join(dir, file))), ...(process.env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => filenames.map(file => join(dir, file)))];
   for (const path of candidates) { try { await access(path, constants.X_OK); return path; } catch { /* Try the next installation path. */ } }
-  throw new LibreOfficeExportError("LibreOffice를 찾을 수 없습니다. LibreOffice를 설치하거나 KETCHUPE_LIBREOFFICE_PATH에 실행 파일 경로를 지정하세요.");
+  throw new LibreOfficeExportError("LibreOffice를 찾을 수 없습니다. LibreOffice를 설치하거나 services.config.yaml의 libreOffice.path에 실행 파일 경로를 지정하세요.");
 }
 
 // A private user library runs our fixed script. Input workbook macros and link updates are disabled.

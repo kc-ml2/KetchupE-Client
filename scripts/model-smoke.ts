@@ -1,24 +1,23 @@
 // Compatibility check against the configured OpenAI-compatible generation endpoint.
-// Usage: KETCHUPE_GENERATION_API_KEY=... [KETCHUPE_GENERATION_BASE_URL=domain] npm run smoke:models
-import "dotenv/config";
+// Usage: set generation in services.config.yaml, then npm run smoke:models
 import type { ModelCallInfo } from "../electron/agent/modelClient.ts";
 import { asModelClient } from "../electron/agent/modelClient.ts";
-import { modelConfig } from "../electron/agent/modelConfig.ts";
+import { scriptServiceConfig } from "./loadServiceConfig.ts";
 import { createModelService } from "../electron/agent/modelService.ts";
 import { validateDecision, type PolicyState } from "../electron/agent/contracts.ts";
 import { DEFAULT_POLICY_PROFILE, POLICY_SYSTEM } from "../electron/agent/policy.ts";
 import { DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 
-const apiKey = process.env.KETCHUPE_GENERATION_API_KEY;
-if (!apiKey) {
-  console.error("KETCHUPE_GENERATION_API_KEY is required (KETCHUPE_GENERATION_BASE_URL is optional)");
+const role = scriptServiceConfig.generation;
+if (!role.apiKey) {
+  console.error("services.config.yaml generation.apiKey is required");
   process.exit(2);
 }
 const models = createModelService({
-  litellm: { base_url: process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL, api_key: apiKey },
+  litellm: { base_url: role.baseUrl || DEFAULT_MODEL_BASE_URL, api_key: role.apiKey },
   maru: { base_url: "https://ketchupe.ml2-alpha.com/maru/mcp", api_key: "unused" },
   mock: false,
-}, modelConfig);
+}, scriptServiceConfig);
 console.log("0 fixed generation model:", models.generationModel);
 const client = asModelClient(models);
 

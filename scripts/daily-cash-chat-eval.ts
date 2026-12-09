@@ -1,15 +1,14 @@
-// Live-model check of the Daily Cash chat turn and source search: `npm run eval:daily-cash-chat [-- result.json]` with KETCHUPE_GENERATION_API_KEY in .env.
+// Live-model check of the Daily Cash chat turn and source search: `npm run eval:daily-cash-chat [-- result.json]` with generation.apiKey in services.config.yaml.
 // Stops come from the real calculator on the synthetic fixture workbooks, so only fixture data reaches the model.
 // Each utterance is sent once; the model's decision goes through the same parseDecision/applyPatch as the app and is
 // compared with what a person would expect. A wrong patch is then run through the calculator to see whether its
 // reconciliation would have stopped it before the final review. One run is one sample: repeat it to see variance.
-import "dotenv/config";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import type ExcelJS from "exceljs";
 import type { BusinessField } from "../src/app-types/BusinessTool.types.ts";
 import type { ModelCallInfo } from "../electron/agent/modelClient.ts";
-import { modelConfig } from "../electron/agent/modelConfig.ts";
+import { scriptServiceConfig } from "./loadServiceConfig.ts";
 import { createOpenAiCompatibleClient, DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
 import { applyPatch, parseDecision, PatchError, TURN_SYSTEM, turnPrompt } from "../electron/business/agentTurn.ts";
 import { dailyCashTool } from "../electron/business/dailyCash.ts";
@@ -96,9 +95,10 @@ const cases: Case[] = [
   { fresh: true, state: actuals, text: "2번은 맞고 1번은 안 들어왔어", want: "실적 1번만 0원", ok: (o) => only(o, "actualEdits") && changes(o.values, "actualEdits") === '[{"index":1,"amount":"0"}]' },
 ];
 
-assert(process.env.KETCHUPE_GENERATION_API_KEY, "KETCHUPE_GENERATION_API_KEY missing");
+const role = scriptServiceConfig.generation;
+assert(role.apiKey, "services.config.yaml generation.apiKey missing");
 const calls: ModelCallInfo[] = [];
-const client = createOpenAiCompatibleClient({ baseUrl: process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL, apiKey: process.env.KETCHUPE_GENERATION_API_KEY, model: modelConfig.generation.model, onCall: (info) => calls.push(info) });
+const client = createOpenAiCompatibleClient({ baseUrl: role.baseUrl || DEFAULT_MODEL_BASE_URL, apiKey: role.apiKey, model: role.model, onCall: (info) => calls.push(info) });
 const rows: Record<string, unknown>[] = [];
 for (const item of cases) {
   const keys = editable(item.state), started = Date.now();
@@ -149,5 +149,5 @@ const passed = (list: typeof rows) => `${list.filter((row) => row.pass).length}/
 const times = turns.map((row) => Number(row.ms)).sort((a, b) => a - b);
 const replies = turns.filter((row) => row.kind === "reply").map((row) => String(row.message).length).sort((a, b) => a - b);
 const slipped = turns.filter((row) => row.stopsAt === "REVIEW" || row.stopsAt === "completed");
-console.log(`\nsource search ${searchPassed}/${folders.length} · chat ${passed(turns)} pass (tuned ${passed(turns.filter((row) => !row.fresh))}, new ${passed(turns.filter((row) => row.fresh))}) · model ${modelConfig.generation.model} · median ${times[Math.floor(times.length / 2)]}ms, max ${times.at(-1)}ms · reply length median ${replies[Math.floor(replies.length / 2)]}, max ${replies.at(-1)} chars · wrong patches reaching review: ${slipped.length}`);
-if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ model: modelConfig.generation.model, rows }, null, 2));
+console.log(`\nsource search ${searchPassed}/${folders.length} · chat ${passed(turns)} pass (tuned ${passed(turns.filter((row) => !row.fresh))}, new ${passed(turns.filter((row) => row.fresh))}) · model ${role.model} · median ${times[Math.floor(times.length / 2)]}ms, max ${times.at(-1)}ms · reply length median ${replies[Math.floor(replies.length / 2)]}, max ${replies.at(-1)} chars · wrong patches reaching review: ${slipped.length}`);
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ model: role.model, rows }, null, 2));

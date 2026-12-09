@@ -1,14 +1,14 @@
 // Check authenticated Trolley capabilities; the user supplies the key privately.
-import "dotenv/config";
 import { DEFAULT_TROLLEY_ENDPOINT, TrolleyClient } from "../electron/agent/trolley.ts";
+import { scriptServiceConfig } from "./loadServiceConfig.ts";
 
-const apiKey = process.env.TROLLEY_API_KEY?.trim();
+const apiKey = scriptServiceConfig.trolley.apiKey.trim();
 if (!apiKey) {
-  console.error(".env의 TROLLEY_API_KEY에 키를 직접 입력한 뒤 다시 실행하세요. 채팅에 키를 보내지 마세요.");
+  console.error("services.config.yaml의 trolley.apiKey를 입력한 뒤 다시 실행하세요. 채팅에 키를 보내지 마세요.");
   process.exit(2);
 }
 
-const client = new TrolleyClient(apiKey, "probe", new URL(process.env.TROLLEY_MCP_ENDPOINT?.trim() || DEFAULT_TROLLEY_ENDPOINT.href));
+const client = new TrolleyClient(apiKey, "probe", new URL(scriptServiceConfig.trolley.baseUrl.trim() || DEFAULT_TROLLEY_ENDPOINT.href));
 try {
   const result = await client.call("get_my_capabilities", AbortSignal.timeout(30_000));
   console.log("Trolley MCP 연결 확인: get_my_capabilities 성공");

@@ -1,28 +1,79 @@
 // @vitest-environment node
-import { expect, it } from "vitest";
-import { modelConfig, parseModelConfig } from "./modelConfig.ts";
+import { afterEach, expect, it, vi } from "vitest";
+import { parseServiceConfig, resolveServiceConnection, serviceConfig } from "./serviceConfig.ts";
+import { loadTelemetrySettings } from "./settings.ts";
 
-it("pins generation and decision models with independent endpoint/key settings", () => {
-  expect(modelConfig.generation.model).toBe("loki");
-  expect(modelConfig.decision.model).toBe("clef-flash");
-  expect(modelConfig.generation.baseUrl).toBe("${KETCHUPE_GENERATION_BASE_URL}");
-  expect(modelConfig.decision.apiKey).toBe("${KETCHUPE_DECISION_API_KEY}");
+const telemetryDefaults = structuredClone(serviceConfig.telemetry);
+afterEach(() => {
+  serviceConfig.telemetry = structuredClone(telemetryDefaults);
+  vi.unstubAllEnvs();
 });
 
-it("accepts literal role settings and defaults omitted endpoint/key values to empty", () => {
-  const config = parseModelConfig("generation:\n  model: writer\ndecision:\n  model: router\n  baseUrl: https://decision.example\n  apiKey: ${TEST_DECISION_KEY}\n");
+const valid = `generation:
+  model: writer
+decision:
+  model: router
+  baseUrl: https://decision.example
+  apiKey: decision-key
+maru:
+  baseUrl: https://maru.example/mcp
+  apiKey: maru-key
+trolley:
+  baseUrl: https://trolley.example/mcp
+  apiKey: trolley-key
+telemetry:
+  endpoint: ""
+  token: ""
+  contentMode: ops
+  environment: test
+  tenantId: public
+  variant: ""
+libreOffice:
+  path: ""
+`;
+
+it("loads all desktop services from one YAML file", () => {
+  expect(serviceConfig.generation.model).toBe("loki");
+  expect(serviceConfig.decision.model).toBe("clef-flash");
+  expect(serviceConfig.maru).toEqual({ baseUrl: "", apiKey: "" });
+  expect(serviceConfig.trolley.baseUrl).toBe("https://trolley.ml2-alpha.com/mcp/");
+  expect(serviceConfig.telemetry.contentMode).toBe("ops");
+  expect(serviceConfig.libreOffice.path).toBe("");
+});
+
+it("accepts direct role settings and defaults omitted role endpoints/keys", () => {
+  const config = parseServiceConfig(valid);
   expect(config.generation).toEqual({ model: "writer", baseUrl: "", apiKey: "" });
-  expect(config.decision).toEqual({ model: "router", baseUrl: "https://decision.example", apiKey: "${TEST_DECISION_KEY}" });
+  expect(config.decision).toEqual({ model: "router", baseUrl: "https://decision.example", apiKey: "decision-key" });
+  expect(config.maru.baseUrl).toBe("https://maru.example/mcp");
+});
+
+it("resolves direct connections or authenticated-account fallbacks", () => {
+  const fallback = { baseUrl: "https://account.example/mcp", apiKey: "account-key" };
+  expect(resolveServiceConnection({ baseUrl: "", apiKey: "" }, fallback)).toEqual(fallback);
+  expect(resolveServiceConnection({ baseUrl: "https://config.example/mcp", apiKey: "config-key" }, fallback))
+    .toEqual({ baseUrl: "https://config.example/mcp", apiKey: "config-key" });
+});
+
+it("reads telemetry from YAML, with only development overrides for dev:observe", () => {
+  serviceConfig.telemetry = { ...serviceConfig.telemetry, endpoint: "https://collector.example/v1/traces", token: "yaml-token", environment: "yaml-env" };
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("KETCHUPE_OTLP_ENDPOINT", "http://127.0.0.1:9999/v1/traces");
+  expect(loadTelemetrySettings()).toMatchObject({ endpoint: "https://collector.example/v1/traces", token: "yaml-token", environment: "yaml-env" });
+
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("KETCHUPE_OTLP_TOKEN", "loopback-token");
+  expect(loadTelemetrySettings()).toMatchObject({ endpoint: "http://127.0.0.1:9999/v1/traces", token: "loopback-token" });
 });
 
 it.each([
-  "decision: {model: clef}\ngeneration: {model: loki, documnt: writer}",
-  "decision: {model: clef, policy: loki}\ngeneration: {model: loki}",
-  "decision: {model: clef}\ngeneration: {baseUrl: https://example.com}",
-  "decision: {model: clef}\ngeneration: {model: \"\"}",
-  "decision: {model: clef}\ngeneration: {model: 42}",
-  "decision: {model: clef}\ngeneration: {model: loki}\nproviders: {}",
-  "decision: {model: clef}\ngeneration: {model: loki, model: writer}",
-])("rejects invalid YAML configuration: %s", (source) => {
-  expect(() => parseModelConfig(source)).toThrow();
+  valid.replace("model: writer", "model: writer\n  document: other"),
+  valid.replace("model: writer", "model: \"\""),
+  valid.replace("model: writer", "model: 42"),
+  valid.replace("contentMode: ops", "contentMode: unknown"),
+  valid + "providers: {}\n",
+  valid.replace("model: writer", "model: writer\n  model: duplicate"),
+  valid.replace("maru:\n  baseUrl: https://maru.example/mcp\n  apiKey: maru-key\n", ""),
+])("rejects invalid or incomplete service YAML", (source) => {
+  expect(() => parseServiceConfig(source)).toThrow();
 });

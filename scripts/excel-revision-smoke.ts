@@ -9,8 +9,8 @@ import { app } from "electron";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import sharp from "sharp";
-import "dotenv/config";
 import { createOpenAiCompatibleClient, DEFAULT_MODEL_BASE_URL } from "../electron/agent/openAiCompatible.ts";
+import { scriptServiceConfig } from "./loadServiceConfig.ts";
 import { createExcelTool, type ExcelJobs } from "../electron/excel/tool.ts";
 import { createExcelWorker } from "../electron/excel/workerClient.ts";
 import { captureChartPng, printReportPdf } from "../electron/excel/pdf.ts";
@@ -36,11 +36,10 @@ async function main() {
       x: { key: "x", label: "Temperature", unit: "℃" }, series: [{ key: "w", label: "Weight", unit: "%", axis: "left" }, { key: "d", label: "Deriv. Weight", unit: "%/℃", axis: "right" }],
     };
     const live = process.env.EXCEL_SMOKE_LIVE_MODEL === "1";
-    const baseUrl = process.env.KETCHUPE_GENERATION_BASE_URL ?? DEFAULT_MODEL_BASE_URL;
-    if (live) assert(process.env.KETCHUPE_GENERATION_API_KEY, "KETCHUPE_GENERATION_API_KEY missing");
-    // esbuild smoke bundles do not load the app's YAML?raw module; keep this fixed ID in sync with llm.config.yaml.
-    const model = "loki";
-    const client = live ? createOpenAiCompatibleClient({ baseUrl, apiKey: process.env.KETCHUPE_GENERATION_API_KEY!, model }) : undefined;
+    const role = scriptServiceConfig.generation;
+    const baseUrl = role.baseUrl || DEFAULT_MODEL_BASE_URL;
+    if (live) assert(role.apiKey, "services.config.yaml generation.apiKey is required for live validation");
+    const client = live ? createOpenAiCompatibleClient({ baseUrl, apiKey: role.apiKey, model: role.model }) : undefined;
     let report: Report | undefined, profiles = 0, planners = 0, revisions = 0;
     const traces: BusinessTrace[] = [], prompts: { systemChars: number; promptChars: number; latencyMs: number }[] = [];
     const jobs: ExcelJobs = {
@@ -125,7 +124,7 @@ async function main() {
     }
     assert.equal(profiles, 1); assert.equal(planners, 1); assert.equal(revisions, 4);
     assert.equal(createHash("sha256").update(await readFile(file)).digest("hex"), fingerprint);
-    const metrics = { model, profiles, planners, revisions, rows: data.length, max, expectedX, durations, prompts, traces, checkpointChars: JSON.stringify(result.checkpoint).length };
+    const metrics = { model: role.model, profiles, planners, revisions, rows: data.length, max, expectedX, durations, prompts, traces, checkpointChars: JSON.stringify(result.checkpoint).length };
     await writeFile(join(output, "metrics.json"), JSON.stringify(metrics, null, 2));
     console.log(JSON.stringify(metrics));
   } finally { worker.close(); await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined); }

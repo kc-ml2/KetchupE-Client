@@ -24,6 +24,7 @@ import { CanvasFlow } from "./canvas/flow.ts";
 import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE, routeMessage } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
 import { createModelService } from "./modelService.ts";
+import { resolveServiceConnection, serviceConfig } from "./serviceConfig.ts";
 import { asModelClient } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, POLICY_VARIANTS } from "./policy.ts";
 import { loadTelemetrySettings } from "./settings.ts";
@@ -92,18 +93,21 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const policyProfile = POLICY_VARIANTS[variant];
   const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, accountId: accountId(options.account.email), appVersion: options.appVersion, os: process.platform });
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
-  const maruToken = options.account.keys.maru.api_key;
-  const trolleyKey = process.env.TROLLEY_API_KEY?.trim();
+  const maruConnection = resolveServiceConnection(serviceConfig.maru, {
+    baseUrl: options.account.keys.maru.base_url,
+    apiKey: options.account.keys.maru.api_key,
+  });
+  const trolleyKey = serviceConfig.trolley.apiKey.trim();
   const trolley = trolleyKey ? new TrolleyClient(
     trolleyKey,
     options.appVersion,
-    new URL(process.env.TROLLEY_MCP_ENDPOINT?.trim() || DEFAULT_TROLLEY_ENDPOINT.href),
+    new URL(serviceConfig.trolley.baseUrl.trim() || DEFAULT_TROLLEY_ENDPOINT.href),
   ) : undefined;
   const maru = new MaruClient(
-    maruToken,
+    maruConnection.apiKey,
     options.appVersion,
     join(options.userData, "mcp-cache", "maru"),
-    new URL(options.account.keys.maru.base_url),
+    new URL(maruConnection.baseUrl),
   );
   const maruAccess = new MaruAccess(db, maru);
   const accessSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);

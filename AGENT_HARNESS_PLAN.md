@@ -228,7 +228,7 @@ daily_cash의 `movements`, `cashRows`, `accountRows` 표를 말로 고친다.
 - **계획:** `update_plan` 도구가 `[{step, status}]`를 저장하고 `plan_updated` 이벤트로 UI 계획 패널에 표시한다. 매 turn 시작 시 현재 계획을 컨텍스트 끝에 다시 넣는다(Manus의 todo 재기술).
 - **예산:** turn당 모델 호출·도구 호출·실행 시간 상한, 요청당 총 비용 상한. 기존 `policy.ts`의 예산 개념을 재사용한다. 상한에 닿으면 남은 계획을 보여주고 계속할지 묻는다.
 - **컨텍스트:** 시스템 프롬프트 → 도구 정의 → skill 목록(이름·설명) → 대화 기록 → 현재 계획 순으로 쌓아 앞부분을 안정시킨다. 큰 도구 결과는 artifact/관찰 ID로 대체하고 요약만 남긴다. 한도에 가까우면 오래된 도구 결과부터 지우고, 그래도 넘으면 요약 compaction을 한다. 실패한 도구 호출과 오류 메시지는 남긴다.
-- **모델 설정:** 루프는 `llm.config.yaml`의 `generation.default`를 쓰고, 해석기·분류는 `decision.default`를 쓴다. 실패 시 모델을 자동으로 바꾸지 않는 현재 규칙을 유지한다.
+- **모델 설정:** 루프는 `services.config.yaml`의 `generation.model`을 쓰고, 해석기·분류는 `decision.model`을 쓴다. 실패 시 모델을 자동으로 바꾸지 않는 현재 규칙을 유지한다.
 
 ### 3.7 skill과 작업 메모리
 

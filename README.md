@@ -59,15 +59,7 @@ npm run typecheck:electron
 
 After company email authentication, the app receives per-user model-gateway and MARU keys from the credential broker. Development runs use the same login; shared service keys are never injected into the app. See [authentication and credentials](docs/AUTHENTICATION.md) for authentication, storage, account isolation and operational checks.
 
-Fixed model IDs and role-specific connection overrides are configured in `llm.config.yaml`. Use `.env` for values referenced as `${ENV_VAR}` (see `.env.sample`). Empty role endpoints/keys fall back to email-authentication credentials. Never commit API keys or tokens.
-
-```dotenv
-# 모델 선택은 llm.config.yaml에서 설정합니다.
-TROLLEY_API_KEY=<optional service user key>
-TROLLEY_MCP_ENDPOINT=https://trolley.ml2-alpha.com/mcp/
-```
-
-Standalone diagnostics use `KETCHUPE_GENERATION_API_KEY`/`KETCHUPE_GENERATION_BASE_URL` and `MARU_API_TOKEN`/`MARU_MCP_ENDPOINT`. Supply these through the process environment when running diagnostics; they do not change the fixed model IDs.
+All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU, Trolley, telemetry and the optional LibreOffice path. Empty generation/decision/MARU endpoints or keys fall back to email-authentication credentials. The desktop main process does not load `.env`; standalone model/MARU/Trolley diagnostics read the same YAML file. The separate telemetry gateway's `LANGFUSE_*` settings remain server-process environment variables.
 
 ```bash
 npm run smoke:models
@@ -75,7 +67,7 @@ npm run probe:maru
 npm run probe:trolley
 ```
 
-`llm.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each role has independent `baseUrl` and `apiKey` settings, defaulting to the logged-in account's broker values. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
+`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each model role has independent `baseUrl` and `apiKey` settings, defaulting to the logged-in account's broker values. MARU and Trolley MCP URLs are used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
 To switch accounts, log out and authenticate again. MARU currently supports storage browsing and search with cited content, plus document text reading and download; Trolley supports capability and Operation listing. Trolley Operation execution is not connected. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 

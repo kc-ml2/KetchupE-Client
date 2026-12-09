@@ -79,7 +79,7 @@ describe("decision-based workflow routing", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("secret upstream details", { status: 400 })));
     const error = await routeMessage(decide, "실행해", signal).catch((error: Error) => error);
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain("llm.config.yaml의 decision.model");
+    expect((error as Error).message).toContain("services.config.yaml의 decision.model");
     expect((error as Error).message).not.toContain("secret upstream details");
   });
 

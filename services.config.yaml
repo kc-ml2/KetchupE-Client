@@ -1,0 +1,35 @@
+# 데스크톱 앱의 서비스 연결 설정. 모델 ID는 고정이며 실패 시 다른 모델로 바꾸지 않습니다.
+# generation/decision/maru의 빈 주소·키는 로그인 계정이 broker에서 받은 값을 사용합니다.
+generation:
+  model: loki
+  baseUrl: ""
+  apiKey: ""
+
+decision:
+  model: clef-flash
+  baseUrl: ""
+  apiKey: ""
+
+# MCP endpoint는 입력한 URL을 그대로 사용합니다. OpenAI용 /v1 정규화를 적용하지 않습니다.
+maru:
+  baseUrl: ""
+  apiKey: ""
+
+# 키가 비어 있으면 Trolley 연결을 만들지 않습니다.
+trolley:
+  baseUrl: https://trolley.ml2-alpha.com/mcp/
+  apiKey: ""
+
+# 데스크톱의 OTLP outbox 전송 설정. endpoint가 비어 있으면 전송하지 않습니다.
+# 별도 telemetry-gateway 프로세스의 LANGFUSE_* 운영 비밀은 여기에 넣지 않습니다.
+telemetry:
+  endpoint: ""
+  token: ""
+  contentMode: ops # ops | redacted_eval | internal_full
+  environment: production
+  tenantId: public
+  variant: ""
+
+# 비워 두면 기본 설치 경로와 PATH에서 soffice를 찾습니다.
+libreOffice:
+  path: ""

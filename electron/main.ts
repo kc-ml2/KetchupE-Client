@@ -1,7 +1,4 @@
-// Loads optional service settings; model/MARU credentials default to the authenticated account.
-// Vite's own env loading only
-// exposes VITE_-prefixed vars to the renderer bundle, it never touches process.env for the main process.
-import "dotenv/config";
+// Desktop service connections are bundled from services.config.yaml; no .env is loaded into the main process.
 import {
   app,
   ipcMain,
