@@ -6,10 +6,6 @@ import { DEFAULT_MARU_ENDPOINT, normalizeMaruFindResult, sanitizeMaruResult } fr
 import { scriptServiceConfig } from "./loadServiceConfig.ts";
 
 const token = scriptServiceConfig.maru.apiKey.trim();
-if (!token) {
-  console.error("services.config.yaml의 maru.apiKey가 필요합니다.");
-  process.exit(2);
-}
 
 const [tool = "browse_storage", rawArgs = "{}"] = process.argv.slice(2);
 if (tool !== "browse_storage" && tool !== "find_storage") {
@@ -21,9 +17,9 @@ const endpoint = new URL(scriptServiceConfig.maru.baseUrl.trim() || DEFAULT_MARU
 const signal = AbortSignal.timeout(30_000);
 
 const client = new Client({ name: "ketchupe-probe", version: "0.0.0" });
-const transport = new StreamableHTTPClientTransport(endpoint, {
+const transport = new StreamableHTTPClientTransport(endpoint, token ? {
   authProvider: { token: async () => token },
-});
+} : undefined);
 
 const dump = (label: string, value: unknown) => console.log(`\n=== ${label} ===\n${JSON.stringify(value, null, 2)}`);
 
@@ -49,7 +45,7 @@ try {
   if (result.isError) process.exitCode = 1;
 } catch (error) {
   console.error("\n=== 실패 ===");
-  console.error("MARU MCP 연결 실패. endpoint와 관리자에게 받은 API token 상태를 확인하세요.", {
+  console.error("MARU MCP 연결 실패. endpoint와 API token 설정을 확인하세요.", {
     errorType: error instanceof Error ? error.name : "UnknownError",
   });
   process.exitCode = 1;

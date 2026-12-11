@@ -33,6 +33,7 @@ export function requireServiceConnection(
 ): { baseUrl: string; apiKey: string } {
   const baseUrl = role.baseUrl.trim();
   const apiKey = role.apiKey.trim();
-  if (!baseUrl || !apiKey) throw new Error(`services.config.yaml에 ${name}.baseUrl과 ${name}.apiKey를 설정하세요.`);
+  if (!baseUrl) throw new Error(`services.config.yaml에 ${name}.baseUrl을 설정하세요.`);
+  if (name !== "maru" && !apiKey) throw new Error(`services.config.yaml에 ${name}.apiKey를 설정하세요.`);
   return { baseUrl, apiKey };
 }

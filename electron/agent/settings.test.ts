@@ -14,9 +14,9 @@ maru:
 `;
 
 it("loads desktop services from one YAML file", () => {
-  expect(serviceConfig.generation.model).toBe("loki");
-  expect(serviceConfig.decision.model).toBe("clef-flash");
-  expect(serviceConfig.maru).toEqual({ baseUrl: "https://ketchupe.ml2-alpha.com/maru/mcp", apiKey: "" });
+  expect(serviceConfig.generation.model).toBe("Qwen4-35B-A3B-oQ6e-mtp");
+  expect(serviceConfig.decision.model).toBe("clef-oQ8e");
+  expect(serviceConfig.maru).toEqual({ baseUrl: "http://localhost:8000/mcp", apiKey: "" });
 });
 
 it("accepts direct role settings and defaults omitted role endpoints/keys", () => {
@@ -29,7 +29,10 @@ it("accepts direct role settings and defaults omitted role endpoints/keys", () =
 it("requires direct local connection settings without a broker fallback", () => {
   expect(requireServiceConnection({ baseUrl: "https://config.example/mcp", apiKey: "config-key" }, "maru"))
     .toEqual({ baseUrl: "https://config.example/mcp", apiKey: "config-key" });
-  expect(() => requireServiceConnection({ baseUrl: "", apiKey: "" }, "maru")).toThrow("services.config.yaml");
+  expect(requireServiceConnection({ baseUrl: "http://localhost:8000/mcp", apiKey: "" }, "maru"))
+    .toEqual({ baseUrl: "http://localhost:8000/mcp", apiKey: "" });
+  expect(() => requireServiceConnection({ baseUrl: "", apiKey: "" }, "maru")).toThrow("maru.baseUrl");
+  expect(() => requireServiceConnection({ baseUrl: "http://localhost:9000", apiKey: "" }, "generation")).toThrow("generation.apiKey");
 });
 
 it.each([

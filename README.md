@@ -53,14 +53,14 @@ npm run typecheck:electron
 
 KetchupE is a local single-user app with no login or credential broker. Configure model and MARU connections directly in `services.config.yaml`; the main process reads only that file. Local data is stored under `userData/local/`.
 
-All desktop service connections are configured in `services.config.yaml`: generation, decision and MARU. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. There is no telemetry export or Langfuse gateway.
+All desktop service connections are configured in `services.config.yaml`: generation, decision and MARU. Direct `baseUrl` and `apiKey` values are required for model connections. MARU requires `baseUrl`; its `apiKey` can stay empty for a local server without authentication. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. There is no telemetry export or Langfuse gateway.
 
 ```bash
 npm run smoke:models
 npm run probe:maru
 ```
 
-`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing uses `/v1/systemone`; answers, policy, verification and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
+`services.config.yaml` fixes `generation.model: Qwen4-35B-A3B-oQ6e-mtp` and `decision.model: clef-oQ8e`. Clef routing uses `/v1/systemone`; answers, policy, verification and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
 MARU currently supports storage browsing and search with cited content, plus document text reading and download. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 

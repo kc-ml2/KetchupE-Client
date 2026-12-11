@@ -76,7 +76,7 @@ export class MaruClient {
       endpoint,
       clientName: "ketchupe",
       clientVersion: appVersion,
-      token: async () => token,
+      ...(token ? { token: async () => token } : {}),
       allowedTools: MARU_TOOLS,
     });
   }
