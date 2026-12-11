@@ -102,6 +102,21 @@ it("turns thinking off on structured decisions", async () => {
   expect(body).not.toHaveProperty("reasoning_effort");
 });
 
+it.each([true, false])("overrides the client thinking default for one generation call: %s", async (thinking) => {
+  let body: Record<string, unknown> | undefined;
+  vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const chunks = [
+      { choices: [{ delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
+    ];
+    return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+  }));
+
+  const client = createOpenAiCompatibleClient({ ...options, thinking: "model" });
+  await expect(client.complete({ prompt: "hello", thinking }, new AbortController().signal)).resolves.toBe("ok");
+  expect(body).toMatchObject({ chat_template_kwargs: { enable_thinking: thinking } });
+});
+
 it("leaves the model's thinking default when thinking: \"model\"", async () => {
   let body: Record<string, unknown> | undefined;
   vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {

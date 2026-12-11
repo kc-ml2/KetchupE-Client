@@ -86,6 +86,7 @@ const PROVIDER_NAME = "ketchupeOpenAiCompatible";
  * With thinking on, a one-sentence answer took 17s/563 tokens vs 1s/34 off, and long answers hit MODEL_TIMEOUT.
  */
 const NO_THINKING = { [PROVIDER_NAME]: { chat_template_kwargs: { enable_thinking: false } } };
+const WITH_THINKING = { [PROVIDER_NAME]: { chat_template_kwargs: { enable_thinking: true } } };
 
 export type OpenAiCompatibleOptions = {
   baseUrl: string;
@@ -111,7 +112,8 @@ export type OpenAiCompatibleClient = {
 /** OpenAI-compatible transport only; role names and account configuration live in modelService.ts. */
 export function createOpenAiCompatibleClient(options: OpenAiCompatibleOptions): OpenAiCompatibleClient {
   const self = {} as OpenAiCompatibleClient & { lastCall?: ModelCallInfo };
-  const providerOptions = options.thinking === "model" ? undefined : NO_THINKING;
+  const defaultProviderOptions = options.thinking === "model" ? undefined : NO_THINKING;
+  const providerOptions = (thinking?: boolean) => thinking === undefined ? defaultProviderOptions : thinking ? WITH_THINKING : NO_THINKING;
   const report = (info: ModelCallInfo) => {
     self.lastCall = info;
     options.onCall?.(info);
@@ -143,7 +145,7 @@ export function createOpenAiCompatibleClient(options: OpenAiCompatibleOptions): 
         maxRetries: 0,
         tools: { [input.toolName]: tool({ description: input.description, inputSchema: input.schema }) },
         toolChoice: { type: "tool", toolName: input.toolName },
-        providerOptions,
+        providerOptions: providerOptions(input.thinking),
         onLanguageModelCallEnd: ({ usage, finishReason }) => report({
           purpose: input.purpose ?? "policy",
           modelAlias: options.model,
@@ -171,7 +173,7 @@ export function createOpenAiCompatibleClient(options: OpenAiCompatibleOptions): 
       const startedAt = Date.now();
       try {
         // Streamed so long drafts keep bytes flowing; a silent request is cut at the gateway proxy's ~100s idle limit (HTTP 524).
-        const result = streamText({ model: requestModel(), system: input.system, prompt: input.prompt, maxOutputTokens: input.maxOutputTokens, abortSignal: signal, maxRetries: 0, providerOptions, onError: () => undefined });
+        const result = streamText({ model: requestModel(), system: input.system, prompt: input.prompt, maxOutputTokens: input.maxOutputTokens, abortSignal: signal, maxRetries: 0, providerOptions: providerOptions(input.thinking), onError: () => undefined });
         let text = "";
         for await (const part of result.fullStream) {
           if (part.type === "text-delta") text += part.text;
@@ -193,7 +195,7 @@ export function createOpenAiCompatibleClient(options: OpenAiCompatibleOptions): 
           prompt: input.prompt,
           abortSignal: signal,
           maxRetries: 0,
-          providerOptions,
+          providerOptions: providerOptions(input.thinking),
           onError: () => undefined,
         });
         let ttftMs: number | undefined;

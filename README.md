@@ -62,6 +62,8 @@ npm run probe:maru
 
 `services.config.yaml` fixes `generation.model: Qwen4-35B-A3B-oQ6e-mtp` and `decision.model: clef-oQ8e`. Clef routing uses `/v1/systemone`; answers, policy, verification and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
+Generation calls default to `chat_template_kwargs.enable_thinking: false`. A caller can set `GenerationInput.thinking` to `true` or `false` per request; leaving it undefined inherits the client default, and a transport configured with `thinking: "model"` leaves the server default untouched. Run `npx vite-node scripts/thinking-probe.ts` to compare server-default, ON and OFF against the configured local model.
+
 MARU currently supports storage browsing and search with cited content, plus document text reading and download. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 
 ## Finding code

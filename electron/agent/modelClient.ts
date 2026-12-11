@@ -33,6 +33,8 @@ export type GenerationInput = {
   prompt: string;
   purpose?: ModelCallPurpose;
   maxOutputTokens?: number;
+  /** Override `chat_template_kwargs.enable_thinking` for this call; undefined inherits the client default. */
+  thinking?: boolean;
 };
 
 export type StructuredGenerationInput<T> = GenerationInput & {
