@@ -6,7 +6,7 @@ import { format } from "ssf";
 import { DOMParser } from "@xmldom/xmldom";
 import { posix } from "node:path";
 import { createHash } from "node:crypto";
-import { loadWorkbook } from "../work/mapping.ts";
+import { loadWorkbook } from "../work/workbook.ts";
 import { profileInspection } from "./contracts.ts";
 import { guessTable } from "./tableGuess.ts";
 import { messageOf } from "../errors.ts";

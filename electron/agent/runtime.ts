@@ -9,13 +9,10 @@ import { businessTools } from "../business/registry.ts";
 import { executeBusinessJob } from "../business/workerClient.ts";
 import { readWorkbookJob } from "../work/reader.ts";
 import { createHash } from "node:crypto";
-import { assertPublicSources } from "../work/sourcePaths.ts";
-import { WorkSourcesFlow, WORK_SOURCES_ROUTE } from "./workSourcesFlow.ts";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
-import type { WorkflowStartInput } from "./workflows.ts";
 import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
 import { CanvasFlow } from "./canvas/flow.ts";
@@ -26,8 +23,8 @@ import { requireServiceConnection, serviceConfig } from "./serviceConfig.ts";
 import { asModelClient } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, POLICY_VARIANTS } from "./policy.ts";
 import { loadInstallId } from "./installId.ts";
-import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
-import { excludedMaruStorages, ensureWorkspace, getRunAction } from "./store.ts";
+import type { WorkFile } from "../../src/app-types/WorkFile.types.ts";
+import { excludedMaruStorages, ensureWorkspace } from "./store.ts";
 import { MaruClient } from "./maru.ts";
 import { MaruAccess } from "./maruAccess.ts";
 import { McpConnection, type McpServerConfig } from "./mcp.ts";
@@ -39,7 +36,6 @@ const RETRIEVAL_PROFILE = { source: "maru-excerpts" } as const;
 export type AgentRuntime = {
   db: DatabaseSync;
   canvas: CanvasFlow;
-  workSourcesFlow: WorkSourcesFlow;
   businessFlow: BusinessFlow;
   /** Routes new messages to registered workflows; replies resume their persisted owner. */
   startMessage: (input: StartRunInput) => Promise<StartRunResult>;
@@ -49,12 +45,10 @@ export type AgentRuntime = {
   quiesce: () => void;
   authorizeThread: (threadId: string) => Promise<void>;
   sourcePath: (path: string) => Promise<string>;
-  assertSourcePaths: (paths: string[]) => Promise<void>;
   stop: () => Promise<void>;
 };
 
 export type RuntimeOptions = {
-  privateRoot: string;
   userData: string;
   /** Directory holding the built utility-process entry points (excel/business/workbook workers). */
   workerDir: string;
@@ -129,7 +123,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     decide: models.decision,
   });
 
-  const workSourcesFlow = new WorkSourcesFlow(db, emit);
   const excelWorkerPath = join(options.workerDir, "excel.worker.js");
   const excelJobs = (run: <J extends ExcelJob>(job: J, signal: AbortSignal) => Promise<unknown>): ExcelJobs => ({
     profile: (bytes, signal, query, inspection) => run({ kind: "profile", bytes, query, inspection }, signal) as ReturnType<ExcelJobs["profile"]>,
@@ -170,17 +163,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       resume: (runId, text) => canvas.resume(runId, text),
       cancel: async (runId) => { canvas.cancel(runId); await canvas.drain(runId); },
     },
-    ...([WORK_SOURCES_ROUTE] as const).map((route) => ({
-      ...route, kind: route.id,
-      start: (input: WorkflowStartInput) => workSourcesFlow.start(input, route.id as "work_sources" | "daily_cash"),
-      resume: (runId: string, text: string) => workSourcesFlow.resume(runId, text),
-      cancel: (runId: string) => workSourcesFlow.cancel(runId),
-    })),
-    ...businessFlow.workflows().map((workflow) => ({ ...workflow,
-      // Preserve resumability for input requests created before the business-tool runner shipped.
-      resume: (id: string, text: string, files?: WorkFile[]) => getRunAction(db, id)?.type === "work_sources" ? workSourcesFlow.resume(id, text) : workflow.resume!(id, text, files),
-      cancel: (id: string) => getRunAction(db, id)?.type === "work_sources" ? workSourcesFlow.cancel(id) : workflow.cancel(id),
-    })),
+    ...businessFlow.workflows(),
   ],
     routingModel: models.decisionModel,
     route: (message, routes, signal, context) => routeMessage(models.decision, message, signal, routes, context),
@@ -198,7 +181,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   return {
     db,
     canvas,
-    workSourcesFlow,
     businessFlow,
     harness,
     startMessage: async (input) => harness.start(input),
@@ -207,7 +189,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     quiesce,
     authorizeThread,
     sourcePath: (path) => maruAccess.sourcePath(path, accessSignal()),
-    assertSourcePaths: (paths) => assertPublicSources(options.privateRoot, paths),
     stop: async () => {
       quiesce();
       await draining;

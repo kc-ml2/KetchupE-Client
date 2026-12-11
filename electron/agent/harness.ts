@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentStreamEvent, StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
-import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
+import type { WorkFile } from "../../src/app-types/WorkFile.types.ts";
 import { AgentError } from "./contracts.ts";
 import { selectRoutingContext } from "./context.ts";
 import type { RoutingContext, WorkflowRoute } from "./router.ts";

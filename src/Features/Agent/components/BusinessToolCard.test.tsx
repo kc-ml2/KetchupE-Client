@@ -4,9 +4,9 @@ import type { KetchupEAgentAPI } from "@app-types/Agent.types";
 import type { BusinessAction } from "@app-types/BusinessTool.types";
 import BusinessToolCard, { BusinessArtifacts } from "./BusinessToolCard";
 
-const file = { sourceId: "local", relativePath: "source.xlsx", name: "source.xlsx" };
+const file = { id: "file:local", name: "source.xlsx" };
 const action: BusinessAction = { id: "action", type: "business_tool", title: "일일자금일보", question: "자료를 지정하세요", fields: [{ key: "date", label: "기준일", type: "date", required: true }, { key: "source", label: "입출금 내역", type: "file", required: true }], input: { values: {}, files: {} } };
-const apiFixture = () => ({ listWorkSources: vi.fn().mockResolvedValue([{ id: "local" }]), listWorkFiles: vi.fn().mockResolvedValue([file]), submitBusinessInput: vi.fn().mockResolvedValue(undefined), pickWorkFiles: vi.fn().mockResolvedValue([]), previewBusinessArtifact: vi.fn().mockResolvedValue("data:image/png;base64,fixture"), listBusinessArtifacts: vi.fn().mockResolvedValue([]), openBusinessArtifact: vi.fn().mockResolvedValue(undefined), saveBusinessArtifact: vi.fn().mockResolvedValue(true) }) as unknown as KetchupEAgentAPI;
+const apiFixture = () => ({ submitBusinessInput: vi.fn().mockResolvedValue(undefined), pickWorkFiles: vi.fn().mockResolvedValue([]), previewBusinessArtifact: vi.fn().mockResolvedValue("data:image/png;base64,fixture"), listBusinessArtifacts: vi.fn().mockResolvedValue([]), openBusinessArtifact: vi.fn().mockResolvedValue(undefined), saveBusinessArtifact: vi.fn().mockResolvedValue(true) }) as unknown as KetchupEAgentAPI;
 
 const bindingField = { key: "accountBindings", label: "계좌별 전일 일보 연결", type: "text" as const, required: true,
   accountRows: [{ key: "001234:KRW", name: "기업_입출금_원화", currency: "KRW", balance: "7580100" }, { key: "001234:USD", name: "기업_외화", currency: "USD", balance: "10" }] };
@@ -83,14 +83,15 @@ it.each(["pdf", "html", "xlsx"])("saves a %s artifact by ID", async (extension) 
   await waitFor(() => expect(api.saveBusinessArtifact).toHaveBeenCalledWith("output"));
 });
 
-it("collects declared inputs without a mapping editor and passes the owning action", async () => {
-  const api = apiFixture(); render(<BusinessToolCard api={api} runId="run" action={action} />);
-  await screen.findByRole("option", { name: "source.xlsx" });
+it("collects declared inputs through the direct file picker and passes the owning action", async () => {
+  const api = apiFixture(); vi.mocked(api.pickWorkFiles).mockResolvedValue([file]);
+  render(<BusinessToolCard api={api} runId="run" action={action} />);
   fireEvent.change(screen.getByLabelText("기준일 *"), { target: { value: "2026-10-15" } });
-  fireEvent.change(screen.getByLabelText("입출금 내역 연결된 자료에서 고르기"), { target: { value: JSON.stringify(file) } });
+  fireEvent.click(screen.getByRole("button", { name: "파일 선택…" }));
+  await screen.findByText("source.xlsx");
   fireEvent.click(screen.getByRole("button", { name: "이 자료로 실행" }));
   await waitFor(() => expect(api.submitBusinessInput).toHaveBeenCalledWith("run", "action", { values: { date: "2026-10-15" }, files: { source: [file] } }));
-  expect(screen.queryByText("검증한 매핑 저장")).not.toBeInTheDocument();
+  expect(api.pickWorkFiles).toHaveBeenCalledWith(false);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByText("자료를 지정하세요")).not.toBeInTheDocument();
 });
@@ -102,7 +103,6 @@ it("shows only the fields still open and folds confirmed inputs into a summary",
   render(<BusinessToolCard api={api} runId="run" action={followUp} />);
   expect(screen.queryByLabelText("기준일 *")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "파일 선택…" })).not.toBeInTheDocument();
-  expect(api.listWorkSources).not.toHaveBeenCalled();
   expect(screen.getByText("확정된 입력 2개")).toBeInTheDocument();
   expect(screen.getByText("입출금 내역: source.xlsx")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("최종 확인 코드 *"), { target: { value: "확인 ab12" } });
@@ -110,13 +110,13 @@ it("shows only the fields still open and folds confirmed inputs into a summary",
   await waitFor(() => expect(api.submitBusinessInput).toHaveBeenCalledWith("run", "action", { values: { date: "2026-10-15", review: "확인 ab12" }, files: { source: [file] } }));
 });
 it("adds several picked files to a multi-file field and lets one be removed", async () => {
-  const api = apiFixture(); const second = { sourceId: "s2", relativePath: "", name: "국민.xlsx" };
+  const api = apiFixture(); const second = { id: "file:s2", name: "국민.xlsx" };
   vi.mocked(api.pickWorkFiles).mockResolvedValue([file, second]);
   const multi: BusinessAction = { ...action, fields: [{ ...action.fields[1], multiple: true }] };
   render(<BusinessToolCard api={api} runId="run" action={multi} />);
   fireEvent.click(await screen.findByRole("button", { name: "파일 추가…" }));
   await screen.findByText("국민.xlsx");
-  expect(api.pickWorkFiles).toHaveBeenCalledWith(true, undefined);
+  expect(api.pickWorkFiles).toHaveBeenCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "source.xlsx 빼기" }));
   fireEvent.click(screen.getByRole("button", { name: "이 자료로 실행" }));
   await waitFor(() => expect(api.submitBusinessInput).toHaveBeenCalledWith("run", "action", { values: {}, files: { source: [second] } }));
@@ -180,21 +180,6 @@ it.each([true, false, "저장할 수 없습니다"])("downloads a PNG by artifac
   else expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("still offers available files without a warning when an older source no longer exists", async () => {
-  const api = apiFixture();
-  vi.mocked(api.listWorkSources).mockResolvedValue([{ id: "gone", name: "gone", kind: "file", displayPath: "/gone" }, { id: "local", name: "local", kind: "file", displayPath: "/local" }]);
-  vi.mocked(api.listWorkFiles).mockImplementation(async (id) => { if (id === "gone") throw new Error("missing"); return [file]; });
-  render(<BusinessToolCard api={api} runId="run" action={action} />);
-  await screen.findByRole("option", { name: "source.xlsx" });
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-it("lets an upload-only card use just the file picker without reading connected folders", async () => {
-  const api = apiFixture();
-  render(<BusinessToolCard api={api} runId="run" action={{ ...action, uploadOnly: true }} />);
-  expect(screen.queryByRole("combobox", { name: /연결된 자료/ })).toBeNull();
-  expect(api.listWorkSources).not.toHaveBeenCalled();
-  expect(screen.queryByRole("alert")).toBeNull();
-});
 it("submits an untouched movements table as 확인 so a day executed exactly as planned needs no edits", async () => {
   const api = apiFixture();
   const rows = [{ index: 1, direction: "out" as const, description: "전력비", party: "한전", amount: "202230" }];
@@ -378,38 +363,4 @@ it("shows a conversational tool's options as quick replies and its files, withou
   expect(screen.getByText(/작업 파일/)).toHaveTextContent("source.xlsx");
   fireEvent.click(screen.getByRole("button", { name: "평균 기준" }));
   expect(onReply).toHaveBeenCalledWith("평균 기준");
-});
-
-it("shows what the folder search found for each source and offers the other candidates", async () => {
-  const api = apiFixture(); const older = { ...file, relativePath: "source-old.xlsx", name: "source-old.xlsx" };
-  const searched: BusinessAction = { ...action, input: { values: { date: "2026-10-14" }, files: { source: [file] } }, fileSearch: { connected: true, problems: [], fields: { source: { status: "suggested", candidates: [older, file], reason: "이름의 날짜가 기준일과 같음" } } } };
-  render(<BusinessToolCard api={{ ...api, pickWorkSources: vi.fn(), findBusinessSources: vi.fn().mockResolvedValue(undefined) } as unknown as KetchupEAgentAPI} runId="run" action={searched} />);
-  const panel = screen.getByRole("region", { name: "연결된 폴더에서 찾은 자료" });
-  expect(within(panel).getByRole("button", { name: "다시 찾기" })).toBeInTheDocument();
-  expect(screen.getByText("· 제안")).toHaveAttribute("title", "이름의 날짜가 기준일과 같음");
-  fireEvent.click(within(screen.getByRole("group", { name: "입출금 내역 후보" })).getByRole("button", { name: "source-old.xlsx" }));
-  expect(within(screen.getByRole("list", { name: "입출금 내역 선택된 파일" })).getByText("source-old.xlsx")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "파일 선택…" }));
-  await waitFor(() => expect(api.pickWorkFiles).toHaveBeenCalledWith(false, true));
-  fireEvent.click(screen.getByRole("button", { name: "이 자료로 실행" }));
-  await waitFor(() => expect(api.submitBusinessInput).toHaveBeenCalledWith("run", "action", { values: { date: "2026-10-14" }, files: { source: [older] } }));
-});
-
-it("connects a folder from the card and looks again with what the person already entered", async () => {
-  const api = apiFixture();
-  const pickWorkSources = vi.fn().mockResolvedValueOnce([{ id: "local" }]).mockResolvedValue([{ id: "local" }, { id: "folder" }]);
-  const findBusinessSources = vi.fn().mockResolvedValue(undefined);
-  const empty: BusinessAction = { ...action, fileSearch: { connected: false, problems: ["자금: 폴더가 너무 큽니다."], fields: { source: { status: "none", candidates: [] } } } };
-  render(<BusinessToolCard api={{ ...api, pickWorkSources, findBusinessSources } as unknown as KetchupEAgentAPI} runId="run" action={empty} />);
-  expect(screen.getByText(/연결된 업무 폴더가 없습니다/)).toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("폴더가 너무 큽니다");
-  expect(screen.queryByRole("button", { name: "다시 찾기" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("기준일 *"), { target: { value: "2026-10-14" } });
-  // Closing the folder dialog without choosing changes nothing and does not look again.
-  fireEvent.click(screen.getByRole("button", { name: "업무 폴더 연결" }));
-  await waitFor(() => expect(pickWorkSources).toHaveBeenCalledTimes(1));
-  expect(findBusinessSources).not.toHaveBeenCalled();
-  await waitFor(() => expect(screen.getByRole("button", { name: "업무 폴더 연결" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "업무 폴더 연결" }));
-  await waitFor(() => expect(findBusinessSources).toHaveBeenCalledWith("run", "action", { values: { date: "2026-10-14" }, files: {} }));
 });

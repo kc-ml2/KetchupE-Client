@@ -1,7 +1,7 @@
 import type { BusinessAction, BusinessToolAPI } from "./BusinessTool.types";
 // Renderer-facing IPC contract. Type-only; shared with electron/ via `import type`.
 import type { ContractCanvas } from "./Canvas.types";
-import type { WorkFile, WorkSourceAPI } from "./WorkSource.types";
+import type { WorkFile, WorkFileAPI } from "./WorkFile.types";
 import type { AnchorChoiceResumeContent, CanvasEditOp, CanvasInterrupt, StartCanvasInput } from "./CanvasEdit.types";
 
 export type ThreadSummary = {
@@ -47,7 +47,7 @@ export type AgentStreamEvent = {
 export type StartRunInput = { threadId: string; workspaceId: string; text: string; mode?: string; baseArtifactId?: string };
 /** Persisted workflow kind; chat = general answer, agent = retrieval, canvas = document drafting. */
 export type RunKind = string;
-export type RunAction = { id: string; type: "work_sources"; title: string; question: string } | BusinessAction;
+export type RunAction = BusinessAction;
 export type StartRunResult = { runId: string; kind: RunKind; action?: RunAction; status?: RunStatus };
 
 export type MemoryKind = "preference" | "fact" | "task";
@@ -85,7 +85,7 @@ export type InteractionKind =
 
 export type WorkspaceSummary = { id: string; name: string; memoryEnabled: boolean };
 
-export interface KetchupEAgentAPI extends WorkSourceAPI, BusinessToolAPI {
+export interface KetchupEAgentAPI extends WorkFileAPI, BusinessToolAPI {
   getWorkspace(): Promise<WorkspaceSummary>;
   setMemoryEnabled(workspaceId: string, enabled: boolean): Promise<void>;
 

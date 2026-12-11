@@ -11,11 +11,10 @@ This document is the entry point to the current code (2026-11-09). v3.0 names th
 | `chat` / same | Answers general questions and revises supplied text without retrieval | `ChatWorkflow` (answer / handoff) |
 | `rag` / `agent` | Answers with citations from local documents and connected MCP servers | `ChatWorkflow` (retrieval and tools) |
 | `doc` / `canvas`          | Reference search → draft → review and edit → finalize                                                       | `CanvasFlow`                       |
-| `work_sources` / same     | Connects local XLSX sources, maps columns and validates extraction                                          | `WorkSourcesFlow`                  |
 | `daily_cash` / same       | Checks and reconciles sources, then produces the daily cash report XLSX and PNG                             | `BusinessFlow` + `dailyCashTool`   |
 | `excel_work` / same       | Experimental: analyzes one or more workbooks from a natural-language request and produces PDF, HTML or XLSX | `BusinessFlow` + `createExcelTool` |
 
-Clef-flash routes natural-language requests using each registered capability's description, examples, required inputs, and recent user/assistant messages with their workflow kinds. General questions use `chat`; requests needing document or service evidence use `rag`. Dedicated workflows take priority for execution, while Excel tasks without a dedicated workflow use the interactive `excel_work` executor. You can also select one explicitly with `$doc`, `$daily_cash` or `$work_sources`. The Work tab holds shortcuts to the main capabilities. **Contract drafting starts with the question "Which contract would you like help drafting?" and runs only after the user answers.**
+Clef-flash routes natural-language requests using each registered capability's description, examples, required inputs, and recent user/assistant messages with their workflow kinds. General questions use `chat`; requests needing document or service evidence use `rag`. Dedicated workflows take priority for execution, while Excel tasks without a dedicated workflow use the interactive `excel_work` executor. You can also select one explicitly with `$doc`, `$daily_cash` or `$excel_work`. The Work tab holds shortcuts to the main capabilities. **Contract drafting starts with the question "Which contract would you like help drafting?" and runs only after the user answers.**
 
 Above the input box you can see running and waiting tasks, and continue, stop, or correct the selected task with **작업 변경**. Corrections keep the same request and history; the previous executor stops before a replacement starts. For the daily cash report, an input card in the conversation confirms source files and reference values, and asks any follow-up questions. Code performs the calculations, and only results that pass validation are delivered. See the [daily cash documentation](docs/BUSINESS_TOOLS.md#daily-cash) for detailed business rules and open items.
 
@@ -26,7 +25,6 @@ React UI → typed preload IPC → request Harness (created by the account runti
                                ├─ chat → ChatWorkflow → generation model (OpenAI-compatible)
                                ├─ rag → ChatWorkflow → MARU / generation model
                                ├─ doc → CanvasFlow → MARU / generation model
-                               ├─ work_sources → source connection and mapping / workbook worker
                                ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                                └─ business tool → BusinessFlow → business worker
 
@@ -38,7 +36,7 @@ Product state and run history → local SQLite
 - **Harness**: owns the request before routing, invokes Clef, starts/resumes/cancels registered workflows and validates bounded handoffs. A request can switch at most twice without revisiting a workflow; source writes cannot be replayed by switching.
 - **ChatWorkflow**: validates `SEARCH / ASK / VERIFY / ANSWER / STOP / HANDOFF`, manages evidence and domain budgets, and yields workflow changes to the Harness. General chat skips retrieval but can request a handoff when the original route was wrong.
 - **Canvas**: keeps reference-template selection and document editing as separate state. Document versions are stored as full snapshots with undo/redo.
-- **BusinessFlow**: shared handling of input cards, pinned source hashes and tool versions, follow-up questions and checkpoints, worker execution, output validation and result storage.
+- **BusinessFlow**: shared handling of input cards, direct session-only XLSX picks, pinned source hashes and tool versions, follow-up questions and checkpoints, worker execution, output validation and result storage. No folders are connected or scanned; picked files must be selected again after an app restart.
 - **Model service**: exposes fixed `generation` and `decision` roles. Generation uses an OpenAI-compatible server; decision uses Clef `/v1/systemone`. Neither owns app state, the database or business calculations.
 
 Work is organized as `Workspace → Thread → Run → Message / Step`. A conversation has at most one `running` or `waiting_user` run. After an input wait the same run resumes; a new request after completion starts a new run. On restart, waiting tasks are restored and tasks that were executing are cancelled. Generic automatic re-execution and exactly-once processing are not guaranteed.

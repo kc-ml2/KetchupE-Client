@@ -1,18 +1,18 @@
 import { utilityProcess } from "electron";
-import type { ExtractionPreview, SourceMapping, WorkbookOverview } from "../../src/app-types/WorkSource.types.ts";
+import type { WorkbookOverview } from "./workbook.ts";
 
 export type WorkbookJob = {
   bytes: Uint8Array; fingerprint: string;
-  action: { kind: "validate"; sheet: string } | { kind: "inspect"; sheet?: string; headerRow?: number } | { kind: "extract"; mapping: SourceMapping };
+  action: { kind: "validate"; sheet: string } | { kind: "inspect"; sheet?: string; headerRow?: number };
 };
-export type WorkbookReply = { ok: true; result: WorkbookOverview | ExtractionPreview } | { ok: false; error: string };
+export type WorkbookReply = { ok: true; result: WorkbookOverview } | { ok: false; error: string };
 
 /** One bounded process per read. Parsing cannot block the app or outlive its timeout. */
-export function readWorkbookJob(workerPath: string, job: WorkbookJob): Promise<WorkbookOverview | ExtractionPreview> {
+export function readWorkbookJob(workerPath: string, job: WorkbookJob): Promise<WorkbookOverview> {
   return new Promise((resolve, reject) => {
     const child = utilityProcess.fork(workerPath, [], { serviceName: "ketchupe-workbook", stdio: "ignore", execArgv: ["--max-old-space-size=1024"] });
     let settled = false;
-    const finish = (error?: Error, result?: WorkbookOverview | ExtractionPreview) => {
+    const finish = (error?: Error, result?: WorkbookOverview) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

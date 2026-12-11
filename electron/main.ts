@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import electronUpdater from "electron-updater";
 const { autoUpdater } = electronUpdater;
 import { registerAgentHandlers } from "./ipc/agentHandlers.ts";
-import { registerWorkSourceHandlers } from "./ipc/workSourceHandlers.ts";
+import { registerBusinessHandlers } from "./ipc/businessHandlers.ts";
 import { startAgentRuntime, type AgentRuntime } from "./agent/runtime.ts";
 import { validateConfiguredModels } from "./agent/validateModels.ts";
 
@@ -358,7 +358,6 @@ async function startLocalAgent() {
   await validateConfiguredModels();
   const currentScope = new IpcScope(trustedSender);
   agentRuntime = startAgentRuntime({
-    privateRoot: root,
     userData: path.join(root, "local"),
     workerDir: __dirname,
     appVersion: app.getVersion(),
@@ -366,7 +365,7 @@ async function startLocalAgent() {
   });
   scope = currentScope;
   registerAgentHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
-  registerWorkSourceHandlers(agentRuntime, path.join(__dirname, "workbook.worker.js"), currentScope.handle, currentScope.assertActive);
+  registerBusinessHandlers(agentRuntime, currentScope.handle, currentScope.assertActive);
 }
 
 app.on("window-all-closed", () => {

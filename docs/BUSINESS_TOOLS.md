@@ -4,7 +4,7 @@ Current implementation, 2026-11-05. `BusinessFlow` is the shared executor; `dail
 
 ## Shared contract
 
-[BusinessTool](../electron/business/contracts.ts) declares an ID, version, routing description, input fields, optional `defaults(today)`, `uploadOnly` or `suggestFiles`, and `execute`. Register it once in [registry.ts](../electron/business/registry.ts); runtime and the worker use the same registry. Do not also register a duplicate workflow.
+[BusinessTool](../electron/business/contracts.ts) declares an ID, version, routing description, input fields, optional `defaults(today)`, and `execute`. Register it once in [registry.ts](../electron/business/registry.ts); runtime and the worker use the same registry. Do not also register a duplicate workflow.
 
 `execute` receives:
 
@@ -41,15 +41,15 @@ A new message routed to a fixed-input tool whose result this thread already comp
 
 ## Execution and storage
 
-- Inputs use registered native file references; tools receive bytes, not arbitrary paths or shell commands. Duplicate files within a field are rejected. Windows network-drive `realpath` failures with `EISDIR` retry Node's non-native resolver, including in the private-account-data guard before upload or registration, preserving canonical-path and symlink checks. Source files are modified only by tools declaring `updateSource`, after validation.
+- Inputs use opaque handles returned by the native XLSX picker; tools receive bytes, not arbitrary paths or shell commands. There are no connected folders, directory scans, reusable source registrations or mapping profiles. Handles live only for the current app process and files must be picked again after restart. Duplicate files within a field are rejected. Source files are modified only by tools declaring `updateSource`, after validation.
 - Limits: 20 MiB per source file, 100 MiB total input, 30 fields, checkpoint JSON up to 1,000,000 characters, and 20 MiB per output file.
 - Workbook loading does not reject files based on total sheet count or worksheet dimensions: annual Daily Cash history and distant cells are preserved. File size, worker memory, and execution-time limits still apply.
 - The first accepted execution freezes initial values, file references, hashes, and tool version. Sources are re-read and hashes checked on subsequent submissions. Source or version changes require a new task.
-- Questions and state live in `business_jobs` / `run_actions`. Waiting jobs survive restart; interrupted execution is cancelled without automatic replay.
+- Questions and state live in `business_jobs` / `run_actions`. Waiting jobs survive restart; interrupted execution is cancelled without automatic replay. File handles do not survive an app restart, so a resumed job requires reattaching its files.
 - Each execution runs in an Electron utility process with an eight-minute limit for Daily Cash and a 120-second limit for other tools and 1 GiB V8 heap cap, not an RSS cap. Workbook inspection/output validation uses a separate process with the same heap cap and a 30-second limit. Cancellation discards results and allows native Daily Cash engines to clean up before terminating the worker. Tool errors and timeouts normally return to input for correction.
 - Every business check must pass, and the XLSX must reopen successfully. Optional PNGs are also validated. File-format validation does not establish accounting correctness.
-- Artifacts are saved without overwriting under `userData/business-output/<artifact-id>/`. Only validated, DB-registered artifacts appear in chat; opening rechecks their hashes. Audit records retain checks and applied external data, excluding credentials.
-- A tool with `updateSource` replaces the selected workbook on disk. `WorkSources.replace` first copies the current file to `<name>.xlsx.bak` beside it (one copy, overwritten by the next replacement) and refuses to replace if the copy fails; the completion message names the copy.
+- Artifacts are saved without overwriting under `userData/local/business-output/<artifact-id>/`. Only validated, DB-registered artifacts appear in chat; opening rechecks their hashes. Audit records retain checks and applied external data, excluding credentials.
+- A tool with `updateSource` replaces the selected workbook on disk. `SessionFiles.replace` first copies the current file to `<name>.xlsx.bak` beside it (one copy, overwritten by the next replacement) and refuses to replace if the copy fails; the completion message names the copy.
 - Raw source workbooks are not sent to the routing model. Run traces are local-only and are not exported. Requests and recent user messages do reach the routing model. Source snapshots, historical code replay, and automatic artifact cleanup are not implemented; deleting a conversation does not delete output files.
 
 ## Daily Cash
@@ -67,7 +67,7 @@ Entry point: [dailyCash.ts](../electron/business/dailyCash.ts). The tool prepare
 
 Report date = the previous business day (skip weekends and the maintained Korean holiday calendar). For work date 2026-10-15, use the 2026-10-14 KC closing balances and the latest report sheet before 2026-10-14. Reject a prior sheet more than seven days old; ask before carrying across an unexpected date gap. Never overwrite an existing report-date sheet.
 
-Daily Cash looks for its sources before the first card opens. `suggestFiles` names candidates among the connected folders by file name only: the KC workbook by the report date prefix (`YYMMDD_`), weekly plans and the report workbook by the words they are usually named with (these name rules are unverified against real folders). A field is prefilled only when exactly one file fits, or when the model can name which candidate fits from the names alone (for example the week in a weekly plan's name); otherwise the candidates are listed for the person. File contents are never read for this and never sent to the model. Prefilled files are a proposal: nothing runs until the person submits the card, and the tool still validates every file. The card shows what was found per source, can connect a folder and look again; a file picked by hand from the card is kept for the current app session only. If the very first run rejects the sources, the card reopens for correction instead of requiring a new task. Only the work date defaults to today. The KC date must match the report date; use the report date automatically if absent and reject an explicitly different filename date. Weekly plan dates come from cells, not filenames. After execution starts, replacing sources requires a new task.
+Daily Cash asks for each source through the native file picker. It does not connect folders, search file names or prefill candidates. A selected file is available only for the current app process and must be picked again after restart. Only the work date defaults to today. The KC date must match the report date; use the report date automatically if absent and reject an explicitly different filename date. Weekly plan dates come from cells, not filenames. If the first run rejects the sources, the card reopens for correction. After execution starts, replacing sources requires a new task.
 
 ### Business rules
 

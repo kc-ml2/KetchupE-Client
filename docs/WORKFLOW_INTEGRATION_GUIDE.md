@@ -31,7 +31,7 @@ The exact types are [AgentWorkflow](../electron/agent/workflows.ts), [WorkflowRo
 | Complete | Save result with source/time, terminal state, trace, and event |
 | Fail or cancel | Abort active work or terminate waiting state; persist and emit the outcome |
 
-Use one AbortController per run, increasing event sequence numbers, duplicate-resume protection, and guards against late results after termination. Handle asynchronous errors inside the executor, but let `WorkflowHandoff` reach the Harness. Never use handoff to retry an effect, bypass denied access, or recover from transport failure. The Harness rejects cycles and more than two switches. Before irreversible source-file writes, record `workflow.effect_started`; user corrections are refused after that boundary. Never persist tokens or signed URLs in messages, checkpoints, or trace. Refer to [WorkSourcesFlow](../electron/agent/workSourcesFlow.ts) for input persistence and [Harness](../electron/agent/harness.ts) for asynchronous execution.
+Use one AbortController per run, increasing event sequence numbers, duplicate-resume protection, and guards against late results after termination. Handle asynchronous errors inside the executor, but let `WorkflowHandoff` reach the Harness. Never use handoff to retry an effect, bypass denied access, or recover from transport failure. The Harness rejects cycles and more than two switches. Before irreversible source-file writes, record `workflow.effect_started`; user corrections are refused after that boundary. Never persist tokens or signed URLs in messages, checkpoints, or trace. Refer to [BusinessFlow](../electron/business/flow.ts) for input persistence and [Harness](../electron/agent/harness.ts) for asynchronous execution.
 
 ### Chat while a workflow waits
 

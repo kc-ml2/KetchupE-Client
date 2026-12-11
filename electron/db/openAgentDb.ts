@@ -31,6 +31,8 @@ export function openAgentDb(path: string): DatabaseSync {
   db.exec(AGENT_SCHEMA);
   // Central telemetry was removed; discard any pending outbound payloads from older installations.
   db.exec("DROP TABLE IF EXISTS telemetry_outbox;");
+  // Folder connections and reusable extraction profiles were replaced by direct, session-only file picks.
+  db.exec("DROP TABLE IF EXISTS source_profiles; DROP TABLE IF EXISTS work_sources;");
   // runs.kind distinguishes agent runs from canvas (document authoring) runs.
   const columns = (db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((column) => column.name);
   if (!columns.includes("kind")) db.exec("ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'");

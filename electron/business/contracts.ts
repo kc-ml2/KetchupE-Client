@@ -15,7 +15,7 @@ export type BusinessTrace = z.infer<typeof businessTraceSchema>;
 const MAX_FILES_PER_FIELD = 50;
 export const businessInputSchema = z.object({
   values: z.record(z.string(), z.string().max(4000)),
-  files: z.record(z.string(), z.array(z.object({ sourceId: z.string().min(1).max(100), relativePath: z.string().max(4096), name: z.string().max(500) }).strict()).max(MAX_FILES_PER_FIELD)),
+  files: z.record(z.string(), z.array(z.object({ id: z.string().min(1).max(100), name: z.string().max(500) }).strict()).max(MAX_FILES_PER_FIELD)),
 }).strict();
 /** Time spent in each named step of one execution, in order; the last entry is where it stopped. */
 export type StepTrace = { step: string; ms: number };
@@ -41,14 +41,6 @@ export type BusinessTool = WorkflowRoute & {
   updateSource?: string;
   /** Editable default values for a new run (today = Asia/Seoul YYYY-MM-DD). */
   defaults?: (today: string) => Record<string, string>;
-  /** Files come only from the picker for each run, never from connected folders, and are not remembered as sources. */
-  uploadOnly?: boolean;
-  /**
-   * Names which connected files could fill each file field, by file name and path only (indices into `files`).
-   * `context` is what the tool derived from the values (e.g. the report date) for choosing between several candidates.
-   * The executor prefills a field only when one candidate is clearly it; the tool still validates every file it is given.
-   */
-  suggestFiles?: (files: { name: string; relativePath: string }[], values: Record<string, string>) => { candidates: Record<string, number[]>; context?: Record<string, string> };
   execute: (input: {
     values: Record<string, string>;
     /** Files in the order the user chose them; single-file fields hold one entry. */

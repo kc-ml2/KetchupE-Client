@@ -8,9 +8,6 @@ import AgentPage from "./AgentPage";
 vi.mock("@Features/Sidebar/components/Sidebar", () => ({
   default: () => <><Link to="/agent">새 질문</Link><Link to="/agent/other">다른 대화</Link></>,
 }));
-vi.mock("@Features/Agent/components/WorkSourcePanel", () => ({
-  default: ({ onClose }: { onClose: () => void }) => <div role="dialog" aria-label="자료 선택"><button onClick={onClose}>닫기</button></div>,
-}));
 vi.mock("@Features/Agent/components/CanvasPanel", () => ({
   default: ({ onClose }: { onClose: () => void }) => <section aria-label="문서 초안"><button onClick={onClose}>초안 닫기</button></section>,
 }));
@@ -90,19 +87,6 @@ describe("입력창 위 워크플로 상태", () => {
     await act(async () => api.emit({ runId: "agent-run", seq: 3, type: "failed", payload: { code: "CANCELLED" } }));
     expect(within(bar).getByRole("status")).toHaveTextContent("진행 중인 업무가 없습니다");
     expect(within(bar).queryByRole("button", { name: "작업 중단" })).not.toBeInTheDocument();
-  });
-
-  it("닫은 업무 입력 화면을 이어가기로 다시 연다", async () => {
-    setup({ runId: "cash-run", kind: "daily_cash", status: "waiting_user", action: {
-      id: "action-1", type: "work_sources", title: "자료 선택", question: "파일을 지정하세요",
-    } });
-    await screen.findByRole("dialog", { name: "자료 선택" });
-    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    const bar = screen.getByRole("group", { name: "워크플로 상태" });
-    expect(within(bar).getByRole("status")).toHaveTextContent("자료 선택 · 입력 대기");
-    fireEvent.click(within(bar).getByRole("button", { name: "이어가기" }));
-    expect(screen.getByRole("dialog", { name: "자료 선택" })).toBeInTheDocument();
   });
 
   it("업무 입력은 모달 대신 대화 안의 카드로 받고 이어가기로 카드에 초점을 둔다", async () => {

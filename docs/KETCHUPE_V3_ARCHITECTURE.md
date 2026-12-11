@@ -11,7 +11,6 @@ React → trusted-renderer preload IPC → request Harness (one local runtime)
                             ├─ chat → ChatWorkflow answer / handoff → generation model
                             ├─ rag → ChatWorkflow → MARU / generation model
                             ├─ doc → CanvasFlow → MARU / generation model
-                            ├─ work_sources → WorkSourcesFlow → workbook worker
                             ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                             └─ business tool → BusinessFlow → business worker
 
@@ -27,7 +26,7 @@ Search data → shared storages remote (MARU); downloaded documents cached per a
 | ChatWorkflow / policy | General answers, bounded RAG execution and handoff proposals | [chatWorkflow.ts](../electron/agent/chatWorkflow.ts), [policy.ts](../electron/agent/policy.ts), [contracts.ts](../electron/agent/contracts.ts) |
 | Model service | Fixed generation/decision roles, OpenAI-compatible transport, streaming, usage, cancellation | [modelService.ts](../electron/agent/modelService.ts), [openAiCompatible.ts](../electron/agent/openAiCompatible.ts), [modelClient.ts](../electron/agent/modelClient.ts) |
 | Canvas | Reference selection, drafts, edits, document snapshots | [canvas/flow.ts](../electron/agent/canvas/flow.ts) |
-| Work sources | Local workbook registration, mapping and extraction | [work/](../electron/work/), [workSourcesFlow.ts](../electron/agent/workSourcesFlow.ts) |
+| Picked workbooks | Session-only native XLSX handles, bounded reads and validated replacement | [files.ts](../electron/work/files.ts), [reader.ts](../electron/work/reader.ts) |
 | Business tools | Input cards, checkpoints, worker execution, validated artifacts | [business/](../electron/business/) |
 | Renderer | Conversations, input cards, draft editing, run status | [AgentPage.tsx](../src/Pages/AgentPage.tsx), [components/](../src/Features/Agent/components/), [hooks/](../src/Features/Agent/hooks/) |
 | Persistence / IPC | Migrations, stored state, process boundary validation | [db/](../electron/db/), [ipc/](../electron/ipc/), [app-types/](../src/app-types/) |
@@ -40,7 +39,7 @@ There is no login, account switch or credential broker. `services.config.yaml` s
 
 - New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `services.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification, Canvas and Excel planning). Each model role and MARU has required direct `baseUrl` and `apiKey` settings; there is no account fallback. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
 - Replies to a waiting run return to its persisted owner. A running run rejects another start; Canvas uses dedicated edit/resume actions.
-- Waiting state survives restart. Runs interrupted while executing are cancelled at startup, not automatically replayed.
+- Waiting state survives restart. Runs interrupted while executing are cancelled at startup, not automatically replayed. Directly picked file handles are process-local, so a resumed job requires selecting its files again after an app restart.
 - Each executor owns cancellation and terminal events. The renderer accepts matching run IDs with increasing event sequence numbers.
 
 | Route ID | Stored kind | Executor |
@@ -49,7 +48,6 @@ There is no login, account switch or credential broker. `services.config.yaml` s
 | `chat` | `chat` | ChatWorkflow answer or handoff; no retrieval in this executor |
 | `rag` | `agent` | ChatWorkflow retrieval and read-only tools (also owns legacy agent runs) |
 | `doc` | `canvas` | CanvasFlow |
-| `work_sources` | `work_sources` | WorkSourcesFlow |
 | `daily_cash` | Same as route ID | BusinessFlow |
 | `excel_work` | `excel_work` | BusinessFlow with model planning and isolated execution |
 

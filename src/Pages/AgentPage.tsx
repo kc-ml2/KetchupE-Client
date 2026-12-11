@@ -14,7 +14,7 @@ import {
   LuPaperclip,
   LuX,
 } from "react-icons/lu";
-import type { WorkFile } from "@app-types/WorkSource.types";
+import type { WorkFile } from "@app-types/WorkFile.types";
 import Navigation from "@Features/Sidebar/components/Navigation";
 import WorkflowLauncher from "@Features/Agent/components/WorkflowLauncher";
 import type { AppTab } from "@app-types/Navigation.types";
@@ -36,7 +36,6 @@ import CanvasPanel from "@Features/Agent/components/CanvasPanel";
 import MissingTermsForm from "@Features/Agent/components/MissingTermsForm";
 import AnchorChoicePrompt from "@Features/Agent/components/AnchorChoicePrompt";
 import MemoryPanel from "@Features/Agent/components/MemoryPanel";
-import WorkSourcePanel from "@Features/Agent/components/WorkSourcePanel";
 // import { guideCopy } from "@config/guideCopy";
 
 const TAB_TITLES: Record<AppTab, string> = {
@@ -78,9 +77,6 @@ const AgentPage = (): React.JSX.Element => {
   useEffect(() => { if (view.isRunning) setResultsHidden(false); }, [view.isRunning]);
   const [memoryStatus, setMemoryStatus] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const [dismissedActionId, setDismissedActionId] = useState<string | null>(
-    null,
-  );
   const [startError, setStartError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -143,8 +139,8 @@ const AgentPage = (): React.JSX.Element => {
   const attachFiles = async () => {
     if (view.action?.type !== "business_tool") return;
     try {
-      const picked = await api.pickWorkFiles(true, view.action.uploadOnly);
-      setAttachments((current) => [...current, ...picked].filter((file, index, list) => list.findIndex((item) => item.sourceId === file.sourceId && item.relativePath === file.relativePath) === index));
+      const picked = await api.pickWorkFiles(true);
+      setAttachments((current) => [...current, ...picked].filter((file, index, list) => list.findIndex((item) => item.id === file.id) === index));
       inputRef.current?.focus();
     } catch (cause) {
       setStartError(cause instanceof Error ? cause.message : String(cause));
@@ -199,8 +195,7 @@ const AgentPage = (): React.JSX.Element => {
   };
 
   const continueWorkflow = () => {
-    if (view.action?.type === "work_sources") setDismissedActionId(null);
-    else if (
+    if (
       (view.action?.type === "business_tool" && !conversational) ||
       canvas.interrupt?.type === "awaiting_anchor_choice"
     ) {
@@ -605,9 +600,9 @@ const AgentPage = (): React.JSX.Element => {
                 {conversational && attachments.length > 0 && (
                   <ul aria-label="첨부한 파일" className="mb-2 flex min-w-0 flex-wrap gap-2">
                     {attachments.map((file) => (
-                      <li key={`${file.sourceId}:${file.relativePath}`} className="flex max-w-full items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white py-1 pl-3 pr-1 text-xs dark:border-[#3F3F46] dark:bg-[#27272A] dark:text-[#FAFAFA]">
+                      <li key={file.id} className="flex max-w-full items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white py-1 pl-3 pr-1 text-xs dark:border-[#3F3F46] dark:bg-[#27272A] dark:text-[#FAFAFA]">
                         <LuFile aria-hidden className="h-4 w-4 shrink-0 text-[#71717A]" />
-                        <span title={file.relativePath || file.name} className="min-w-0 truncate">{file.relativePath || file.name}</span>
+                        <span title={file.name} className="min-w-0 truncate">{file.name}</span>
                         <button type="button" aria-label={`${file.name} 첨부 빼기`} onClick={() => setAttachments((current) => current.filter((item) => item !== file))} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#71717A] hover:bg-[#F4F4F5] dark:hover:bg-[#3F3F46]">
                           <LuX aria-hidden className="h-3.5 w-3.5" />
                         </button>
@@ -706,16 +701,6 @@ const AgentPage = (): React.JSX.Element => {
         </div>
       </div>
 
-      {view.action?.type === "work_sources" &&
-        view.runId &&
-        view.action.id !== dismissedActionId && (
-          <WorkSourcePanel
-            key={view.action.id}
-            api={api}
-            request={{ runId: view.runId, actionId: view.action.id }}
-            onClose={() => setDismissedActionId(view.action!.id)}
-          />
-        )}
     </div>
   );
 };

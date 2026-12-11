@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import { createThread, ensureWorkspace, getRunAction, getRun } from "../agent/store.ts";
 import { BusinessFlow } from "../business/flow.ts";
-import { WorkSources } from "../work/sources.ts";
+import { SessionFiles } from "../work/files.ts";
 import { createExcelTool, type ExcelDependencies } from "./tool.ts";
 import { comparisonFixture } from "./fixtures.ts";
 import { profileWorkbook, readAnalysisInputs } from "./workbook.ts";
@@ -29,13 +29,7 @@ it("resumes export after DB reopen, keeps originals, and only publishes validate
     const thread = createThread(db, "default");
     const paths = files.map(file => join(root, `${file.id}.xlsx`));
     for (let i = 0; i < files.length; i++) await writeFile(paths[i], files[i].bytes);
-    const sources = new WorkSources(db);
-    await sources.register(paths, "file");
-    const selected = [];
-    for (const path of paths) {
-      const source = sources.list().find(source => source.name === basename(path))!;
-      selected.push(...await sources.files(source.id));
-    }
+    const selected = await new SessionFiles().upload(paths);
     const input = { values: { request: "HTML로 비교해줘", format: "html" }, files: { source: selected } };
     const { runId } = flow.workflows()[0].start({ threadId: thread.id, workspaceId: "default", text: "엑셀 작업하기" });
     const first = getRunAction(db, runId) as BusinessAction;
@@ -93,9 +87,7 @@ it("migrates duplicate legacy answers after restart and bounds the input card ov
     ensureWorkspace(db);
     const thread = createThread(db, "default"), path = join(root, "source.xlsx");
     await writeFile(path, files[0].bytes);
-    const sources = new WorkSources(db);
-    await sources.register([path], "file");
-    const selected = await sources.files(sources.list()[0].id);
+    const selected = await new SessionFiles().upload([path]);
     const { runId } = flow.workflows()[0].start({ threadId: thread.id, workspaceId: "default", text: "그래프" });
     const old = JSON.parse(String(db.prepare("SELECT payload FROM business_jobs WHERE run_id=?").get(runId)!.payload));
     old.input = { values: { request: "그래프", answer3: "옛 답변" }, files: { source: selected } };
@@ -139,9 +131,7 @@ it("persists cumulative views across restart, revises an explicit older artifact
     const thread = createThread(db, "default"), other = createThread(db, "default");
     const paths = files.map((_, i) => join(root, `source${i}.xlsx`));
     for (let i = 0; i < paths.length; i++) await writeFile(paths[i], files[i].bytes);
-    const sources = new WorkSources(db); await sources.register(paths, "file");
-    const chosen = [];
-    for (const path of paths) chosen.push(...await sources.files(sources.list().find(item => item.name === basename(path))!.id));
+    const chosen = await new SessionFiles().upload(paths);
     const { runId } = flow.workflows()[0].start({ threadId: thread.id, workspaceId: "default", text: "비교" });
     await flow.submit(runId, getRunAction(db, runId)!.id, { files: { source: chosen }, values: { request: "비교" } });
     const original = flow.artifacts(thread.id)[0];

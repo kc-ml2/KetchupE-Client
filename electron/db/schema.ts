@@ -1,17 +1,4 @@
 export const AGENT_SCHEMA = `
-CREATE TABLE IF NOT EXISTS work_sources (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  path TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL CHECK (kind IN ('file', 'folder'))
-);
-CREATE TABLE IF NOT EXISTS source_profiles (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  mapping TEXT NOT NULL,
-  verified_fingerprint TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS workspaces (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

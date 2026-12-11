@@ -5,22 +5,11 @@ function agentAPI() {
   const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
   return {
   submitBusinessInput: (runId, actionId, input) => invoke('business:submit', runId, actionId, input),
-  findBusinessSources: (runId, actionId, input) => invoke('business:findSources', runId, actionId, input),
   listBusinessArtifacts: (threadId) => invoke('business:artifacts', threadId),
   openBusinessArtifact: (id) => invoke('business:openArtifact', id),
   saveBusinessArtifact: (id) => invoke('business:saveArtifact', id),
   previewBusinessArtifact: (id) => invoke('business:previewArtifact', id),
-  submitWorkSelection: (runId, actionId, selection) => invoke('work:submitSelection', runId, actionId, selection),
-  pickWorkSources: (kind) => invoke('work:pickSources', kind),
-  pickWorkFiles: (multiple, upload) => invoke('work:pickFiles', multiple, upload),
-  listWorkSources: () => invoke('work:listSources'),
-  removeWorkSource: (id) => invoke('work:removeSource', id),
-  listWorkFiles: (sourceId) => invoke('work:listFiles', sourceId),
-  inspectWorkFile: (file, sheet, headerRow) => invoke('work:inspect', file, sheet, headerRow),
-  previewSourceMapping: (file, fingerprint, mapping) => invoke('work:preview', file, fingerprint, mapping),
-  listSourceProfiles: () => invoke('work:listProfiles'),
-  saveSourceProfile: (file, fingerprint, profile) => invoke('work:saveProfile', file, fingerprint, profile),
-  removeSourceProfile: (id) => invoke('work:removeProfile', id),
+  pickWorkFiles: (multiple) => invoke('work:pickFiles', multiple),
   getWorkspace: () => invoke('agent:getWorkspace'),
   setMemoryEnabled: (workspaceId, enabled) => invoke('agent:setMemoryEnabled', workspaceId, enabled),
 

@@ -1,6 +1,6 @@
 import type { StartRunInput } from "../../src/app-types/Agent.types.ts";
 import type { StartCanvasInput } from "../../src/app-types/CanvasEdit.types.ts";
-import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
+import type { WorkFile } from "../../src/app-types/WorkFile.types.ts";
 import type { WorkflowRoute } from "./router.ts";
 import type { RunHandle } from "./runLifecycle.ts";
 

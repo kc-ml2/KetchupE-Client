@@ -90,7 +90,6 @@ React ─ IPC ─ Harness.start(text)
                 └─ Clef /v1/systemone choice 라우팅 → workflow 하나 선택
                        ├─ chat / rag  → ChatWorkflow 정책 루프 (SEARCH/ASK/VERIFY/ANSWER/STOP/HANDOFF)
                        ├─ doc         → CanvasFlow
-                       ├─ work_sources→ WorkSourcesFlow
                        ├─ daily_cash  → BusinessFlow + dailyCashTool (결정론, ask 카드 연쇄)
                        └─ excel_work  → BusinessFlow + excelTool (inspect/execute/inspect_result/finish/ask 플래너 루프)
 ```

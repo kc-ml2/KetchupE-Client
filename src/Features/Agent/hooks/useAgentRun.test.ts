@@ -89,7 +89,7 @@ describe("useAgentRun", () => {
 
 it("restores pending file selection and clears it when the workflow finishes", async () => {
   const { api, emit } = fakeApi();
-  const action = { id: "a1", type: "work_sources" as const, title: "자료 선택", question: "파일을 지정하세요" };
+  const action = { id: "a1", type: "business_tool" as const, title: "자료 선택", question: "파일을 지정하세요", fields: [], input: { values: {}, files: {} } };
   vi.mocked(api.openRun).mockResolvedValue({ runId: "local", status: "waiting_user", kind: "daily_cash", action });
   const { result } = renderHook(() => useAgentRun(api, "thread", () => undefined));
   await act(async () => { await Promise.resolve(); });

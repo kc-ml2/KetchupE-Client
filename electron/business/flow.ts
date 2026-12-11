@@ -3,26 +3,23 @@ import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
-import type { BusinessAction, BusinessArtifact, BusinessField, BusinessInput, FileSearch } from "../../src/app-types/BusinessTool.types.ts";
-import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
+import type { BusinessAction, BusinessArtifact, BusinessField, BusinessInput } from "../../src/app-types/BusinessTool.types.ts";
+import type { WorkFile } from "../../src/app-types/WorkFile.types.ts";
 import { REVISE_REQUEST_TEXT } from "../../src/app-types/BusinessTool.types.ts";
 import { appendMessage, getRun, getRunAction, setRunStatus } from "../agent/store.ts";
 import { TraceWriter } from "../agent/trace.ts";
 import type { TraceEventType } from "../agent/contracts.ts";
 import { startWorkflowRun } from "../agent/runLifecycle.ts";
 import type { AgentWorkflow, WorkflowStartInput } from "../agent/workflows.ts";
-import { WorkSources } from "../work/sources.ts";
+import { SessionFiles } from "../work/files.ts";
 import { businessInputSchema, businessTraceSchema, type BusinessTool, type Recovery } from "./contracts.ts";
 import { applyPatch, parseDecision, PatchError, TURN_SYSTEM, RESULT_SYSTEM, turnPrompt } from "./agentTurn.ts";
-import { searchSources, type Listed } from "./sourceSearch.ts";
 import { messageOf } from "../errors.ts";
 
-/** `confirmed` flips on the first accepted submission; until then every prefilled value (suggested files, today's date) stays editable. */
+/** `confirmed` flips on the first accepted submission; until then default values such as today's date stay editable. */
 type Job = { toolId: string; version: string; input: BusinessInput; fingerprints: Record<string, string[]>; fields: BusinessField[]; checkpoint?: Record<string, unknown>; pendingKeys?: string[]; confirmed?: boolean; baseArtifactId?: string; revision?: number;
   /** Where and why the tool last stopped, and the last failure: the state a chat turn explains and the trace records. */
-  stop?: { step?: string; code?: string }; lastError?: { message: string; recovery?: Recovery; step?: string };
-  /** What the last look through the connected folders found; shown only while the source files are still open. */
-  search?: FileSearch };
+  stop?: { step?: string; code?: string }; lastError?: { message: string; recovery?: Recovery; step?: string } };
 /** A chat-driven submission: the user's message is already in the thread, `echo` states what was applied. */
 type ChatSubmission = { echo: string };
 const RECOVERY_GUIDE: Record<Recovery, string> = {
@@ -34,7 +31,7 @@ const RECOVERY_GUIDE: Record<Recovery, string> = {
 const emptyInput = (): BusinessInput => ({ values: {}, files: {} });
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const fieldKey = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
-const sameFile = (a: WorkFile, b: WorkFile) => a.sourceId === b.sourceId && a.relativePath === b.relativePath;
+const sameFile = (a: WorkFile, b: WorkFile) => a.id === b.id;
 /** The chat bubble for a conversational reply: what the user typed plus the names of files they attached. */
 const describeReply = (text: string, files: WorkFile[]) => [text.trim(), files.length ? `첨부: ${files.map(file => file.name).join(", ")}` : ""].filter(Boolean).join("\n");
 /** A quick-reply chip sends the option label; typed text may also name the value. */
@@ -90,13 +87,10 @@ export class BusinessFlow {
     if (tool.defaults) initial.values = { ...initial.values, ...tool.defaults(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" })) };
     this.save(runId, { toolId: tool.id, version: tool.version, input: initial, fingerprints, fields: tool.fields, checkpoint, baseArtifactId });
     if (tool.unavailableReason) { this.finish(runId, tool.unavailableReason, "abstained"); return { runId, done: Promise.resolve() }; }
-    // A tool that can name its files starts by looking for them; the card then opens with what was found for the person to confirm.
-    const open = () => this.lookFor(runId).then(() => { if (getRun(this.db, runId).status === "running") this.ask(runId, tool.initialQuestion ?? "기준 정보와 원천 파일을 지정해 주세요."); });
     // A question about the result this thread already finished is answered from that result's record; it does not open a new run's card.
     const earlier = !tool.editable && this.converse && !tool.title.startsWith(input.text.trim())
       ? this.db.prepare("SELECT a.audit, (SELECT content FROM messages WHERE run_id=r.id AND role='assistant' ORDER BY rowid DESC LIMIT 1) AS message FROM runs r JOIN business_artifacts a ON a.run_id=r.id WHERE r.thread_id=? AND r.kind=? AND r.status='completed' ORDER BY r.created_at DESC, r.rowid DESC, a.rowid LIMIT 1").get(input.threadId, tool.id) : undefined;
-    if (earlier) return { runId, done: this.track(runId, this.answerFromResult(runId, tool, earlier, input.text).then((answered) => answered ? undefined : tool.suggestFiles ? open() : this.ask(runId, tool.initialQuestion ?? "기준 정보와 원천 파일을 지정해 주세요."))) };
-    if (tool.suggestFiles && !tool.editable) return { runId, done: this.track(runId, open()) };
+    if (earlier) return { runId, done: this.track(runId, this.answerFromResult(runId, tool, earlier, input.text).then((answered) => { if (!answered) this.ask(runId, tool.initialQuestion ?? "기준 정보와 원천 파일을 지정해 주세요."); })) };
     this.ask(runId, baseArtifactId ? "선택한 결과의 기준을 유지합니다. 바꾸고 싶은 내용을 입력해 주세요." : tool.editable && initial.values.request ? ASK_FILES : tool.initialQuestion ?? "기준 정보와 원천 파일을 지정해 주세요.");
     if (tool.editable && initial.files.source?.length && input.text !== REVISE_REQUEST_TEXT) return { runId, done: this.submit(runId, getRunAction(this.db, runId)!.id, initial, input.text) };
     return { runId, done: Promise.resolve() };
@@ -161,13 +155,6 @@ export class BusinessFlow {
     return task;
   }
 
-  private async listConnected(): Promise<Listed> {
-    const sources = new WorkSources(this.db), list = sources.list(), files: WorkFile[] = [], problems: string[] = [];
-    // A folder that cannot be listed (too large, moved) is reported instead of hiding the rest.
-    for (const source of list) try { files.push(...await sources.files(source.id)); } catch (error) { problems.push(`${source.name}: ${(error as NodeJS.ErrnoException)?.code === "ENOENT" ? "연결했던 위치에서 찾을 수 없습니다 (이동·삭제됨)." : messageOf(error)}`); }
-    return { files: files.slice(0, 2000), connected: list.length > 0, problems };
-  }
-
   /** True when the message was a question about the finished result and has been answered; any doubt or failure starts the tool as usual. */
   private async answerFromResult(runId: string, tool: BusinessTool, earlier: Record<string, unknown>, text: string): Promise<boolean> {
     const controller = new AbortController();
@@ -188,39 +175,6 @@ export class BusinessFlow {
       this.turns.delete(runId);
       this.mark(runId, "model.completed", { phase: "model", operation: "result_question", decision }, started, { input: text, output: reply });
     }
-  }
-
-  /** Looks through the connected folders and prefills the file fields the person has not filled. Failing to look is not an error: the card opens empty. */
-  private async lookFor(runId: string, trigger: "start" | "card" = "start"): Promise<void> {
-    const job = this.job(runId), tool = this.tools.get(job.toolId)!;
-    const controller = new AbortController();
-    this.turns.set(runId, controller);
-    const started = Date.now();
-    this.event(runId, "status", { phase: "연결된 폴더에서 자료 찾는 중" });
-    try {
-      const found = await this.abortable(this.listConnected().then((listed) => searchSources(tool, job.input.values, listed, this.converse, controller.signal)), controller.signal);
-      for (const [key, files] of Object.entries(found.files)) if (!job.input.files[key]?.length) job.input.files[key] = files;
-      job.search = found.search;
-      this.save(runId, job);
-      this.mark(runId, "tool.completed", { phase: "discover", trigger, connected: found.search.connected, problems: found.search.problems.length,
-        fields: Object.fromEntries(Object.entries(found.search.fields).map(([key, field]) => [key, { status: field.status, candidates: field.candidates.length }])) }, started);
-    } catch { /* cancelled or unreadable sources: the person can still pick files */ }
-    finally { this.turns.delete(runId); }
-  }
-
-  /** The card's "connect a folder / look again": keeps what the person typed and picked, replaces only what an earlier look had filled in. */
-  findSources(runId: string, actionId: string, raw: unknown): Promise<void> {
-    const job = this.job(runId), tool = this.tools.get(job.toolId), action = getRunAction(this.db, runId);
-    if (!tool?.suggestFiles || job.confirmed) return Promise.reject(new Error("확정된 원천 자료는 다시 찾을 수 없습니다. 새 작업으로 요청해 주세요."));
-    if (getRun(this.db, runId).status !== "waiting_user" || action?.id !== actionId || this.submissions.has(runId)) return Promise.reject(new Error("이미 처리되었거나 변경된 입력 요청입니다."));
-    const input = businessInputSchema.parse(raw);
-    const fromSearch = (key: string) => (input.files[key] ?? []).every((file) => job.search?.fields[key]?.candidates.some((candidate) => sameFile(candidate, file)));
-    job.input = { values: Object.fromEntries(tool.fields.filter((field) => field.type !== "file" && input.values[field.key]).map((field) => [field.key, input.values[field.key]])),
-      files: Object.fromEntries(tool.fields.filter((field) => field.type === "file" && input.files[field.key]?.length && !fromSearch(field.key)).map((field) => [field.key, input.files[field.key]])) };
-    this.validateInput(tool.fields.map((field) => ({ ...field, required: false })), job.input);
-    this.save(runId, job);
-    setRunStatus(this.db, runId, "running");
-    return this.track(runId, this.lookFor(runId, "card").then(() => { if (getRun(this.db, runId).status === "running") this.ask(runId, action.question); }));
   }
 
   /**
@@ -320,12 +274,12 @@ export class BusinessFlow {
     try {
       const filesStarted = Date.now();
       const files: Parameters<BusinessTool["execute"]>[0]["files"] = {};
-      const sources = new WorkSources(this.db);
+      const sessionFiles = new SessionFiles();
       let totalBytes = 0;
       for (const [key, list] of Object.entries(input.files)) {
         files[key] = [];
         for (const file of list) {
-          const value = await sources.read(file);
+          const value = await sessionFiles.read(file);
           totalBytes += value.bytes.length;
           if (totalBytes > 100 * 1024 * 1024) throw new Error("원천 자료 합계는 100MB 이하여야 합니다.");
           files[key].push({ ...value, name: file.name.normalize("NFC") });
@@ -334,7 +288,7 @@ export class BusinessFlow {
         if (new Set(fingerprints).size !== fingerprints.length) throw new Error("같은 파일이 두 번 지정되었습니다. 중복 파일을 빼고 다시 실행해 주세요.");
         if (tool.editable) {
           for (let index = 0; index < list.length; index++) {
-            const oldIndex = (job.input.files[key] ?? []).findIndex(old => old.sourceId === list[index].sourceId && old.relativePath === list[index].relativePath);
+            const oldIndex = (job.input.files[key] ?? []).findIndex(old => old.id === list[index].id);
             if (oldIndex >= 0 && job.fingerprints[key]?.[oldIndex] && job.fingerprints[key][oldIndex] !== fingerprints[index]) throw new Error("원천 파일 내용이 변경되었습니다. 최신 파일로 새 작업을 시작해 주세요.");
           }
         } else if (job.fingerprints[key] && (JSON.stringify(job.fingerprints[key]) !== JSON.stringify(fingerprints) || JSON.stringify(job.input.files[key]) !== JSON.stringify(list))) throw new Error("원천 파일이 변경되었습니다. 새 작업으로 다시 실행해 주세요.");
@@ -360,7 +314,7 @@ export class BusinessFlow {
       this.mark(runId, "tool.completed", { phase: "execute", outcome: result.status, step: result.step, code: result.code, steps: result.trace, ...(result.status === "failed" ? { recovery: result.recovery } : {}) }, executeStarted, result.status === "failed" ? { output: result.message } : undefined);
       job.stop = { step: result.step, code: result.code };
       job.lastError = result.status === "failed" ? { message: result.message, recovery: result.recovery, step: result.step } : undefined;
-      if (Object.values(input.files).flat().some((file) => !sources.has(file.sourceId))) throw new Error("실행 중 자료 연결이 해제되었습니다.");
+      if (Object.values(input.files).flat().some((file) => !sessionFiles.has(file.id))) throw new Error("선택한 파일을 다시 첨부해 주세요.");
       if (result.status === "needs_input") {
         this.validateFields(result.fields);
         const merged = new Map((result.replaceFields ? tool.fields : job.fields).map((field) => [field.key, field]));
@@ -406,7 +360,7 @@ export class BusinessFlow {
           const selected = input.files[tool.updateSource]; const original = files[tool.updateSource];
           if (selected?.length !== 1 || original?.length !== 1) throw new Error("갱신할 원본 XLSX를 하나 선택해야 합니다.");
           this.mark(runId, "workflow.effect_started", { toolId: tool.id });
-          backup = await sources.replace(selected[0], original[0].fingerprint, result.file.bytes);
+          backup = await sessionFiles.replace(selected[0], original[0].fingerprint, result.file.bytes);
         }
         const artifacts = outputs.map((file) => ({ ...file, id: randomUUID() }));
         const message = `${result.summary}\n\n완성 파일: ${artifacts.map((file) => file.name).join(", ")}${backup ? `\n교체 전 사본: ${backup} (같은 폴더. 되돌리려면 이름에서 .bak을 지우세요)` : ""}`;
@@ -515,7 +469,7 @@ export class BusinessFlow {
   }
   private ask(runId: string, question: string) {
     const job = this.job(runId);
-    const action: BusinessAction = { id: randomUUID(), type: "business_tool", title: this.tools.get(job.toolId)?.title ?? job.toolId, question, fields: job.fields, input: job.input, lockedKeys: this.lockedKeys(job), uploadOnly: this.tools.get(job.toolId)?.uploadOnly, fileSearch: job.confirmed ? undefined : job.search, revisionMode: Boolean(job.baseArtifactId), conversational: this.tools.get(job.toolId)?.editable };
+    const action: BusinessAction = { id: randomUUID(), type: "business_tool", title: this.tools.get(job.toolId)?.title ?? job.toolId, question, fields: job.fields, input: job.input, lockedKeys: this.lockedKeys(job), revisionMode: Boolean(job.baseArtifactId), conversational: this.tools.get(job.toolId)?.editable };
     this.db.prepare("INSERT INTO run_actions (run_id, action) VALUES (?, ?) ON CONFLICT(run_id) DO UPDATE SET action = excluded.action").run(runId, JSON.stringify(action));
     setRunStatus(this.db, runId, "waiting_user");
     appendMessage(this.db, { threadId: getRun(this.db, runId).threadId, runId, role: "assistant", content: question });

@@ -7,9 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import { createThread, ensureWorkspace, getRun, getRunAction, loadThread } from "../agent/store.ts";
 import { readTrace } from "../agent/trace.ts";
-import { WorkSources } from "../work/sources.ts";
+import { SessionFiles } from "../work/files.ts";
 import { SelectiveWorkbook } from "../work/selectiveWorkbook.ts";
-import { loadWorkbook } from "../work/mapping.ts";
+import { loadWorkbook } from "../work/workbook.ts";
 import { BusinessFlow } from "./flow.ts";
 import { dailyCashTool } from "./dailyCash.ts";
 import { annualReportFixture, fixtureBooks } from "./dailyCash/fixtures.ts";
@@ -35,7 +35,7 @@ beforeEach(async () => {
   ensureWorkspace(db); threadId = createThread(db, "default").id; emit.mockReset();
   const book = new ExcelJS.Workbook(); book.addWorksheet("자료").addRows([["금액"], [100]]); output = Buffer.from(await book.xlsx.writeBuffer());
   const path = join(folder, "source.xlsx"); await writeFile(path, output);
-  const sources = new WorkSources(db); const [source] = await sources.register([path], "file"); const [file] = await sources.files(source.id);
+  const [file] = await new SessionFiles().upload([path]);
   input = { values: { businessDate: "2026-10-15" }, files: { source: [file] } };
   tool = { id: "fixture", title: "테스트 업무", version: "1.0", description: "테스트 전용", fields: [{ key: "businessDate", type: "date", label: "기준일", required: true }, { key: "source", type: "file", label: "원천", required: true }], execute: vi.fn(async () => success()) };
   flow = makeFlow();
@@ -80,9 +80,8 @@ it("allows opted-in request/file revisions but rejects changed bytes at a retain
   expect((getRunAction(db, runId) as BusinessAction).lockedKeys).toEqual([]);
   const nextBook = new ExcelJS.Workbook(); nextBook.addWorksheet("자료").addRows([["금액"], [200]]);
   const secondPath = join(folder, "second.xlsx"); await writeFile(secondPath, Buffer.from(await nextBook.xlsx.writeBuffer()));
-  const sources = new WorkSources(db); await sources.register([secondPath], "file");
-  const second = sources.list().find(source => source.name === "second.xlsx")!;
-  const revised = { values: { ...input.values, request: "평균" }, files: { source: [...input.files.source, ...(await sources.files(second.id))] } };
+  const [second] = await new SessionFiles().upload([secondPath]);
+  const revised = { values: { ...input.values, request: "평균" }, files: { source: [...input.files.source, second] } };
   await flow.submit(runId, getRunAction(db, runId)!.id, revised);
   expect(vi.mocked(tool.execute).mock.calls[1][0].checkpoint).toEqual({});
   expect(vi.mocked(tool.execute).mock.calls[1][0].files.source).toHaveLength(2);
@@ -139,12 +138,11 @@ it("updates the selected original workbook after validating the generated workbo
 it("preserves newly added work-date plans through a balance correction and renewed final review", async () => {
   const books = fixtureBooks(); const status = books.status.worksheets[0];
   status.getCell("O2").value = 108000; status.getCell("O4").value = 108000;
-  const sources = new WorkSources(db);
+  const sources = new SessionFiles();
   const chosen: BusinessInput = { values: { workDate: "2026-10-14" }, files: {} };
   for (const [key, book, name] of [["previousReport", books.report, "report.xlsx"], ["weeklyPlans", books.weekly, "weekly.xlsx"], ["cashStatus", books.status, "KC.xlsx"]] as const) {
     const path = join(folder, name); await writeFile(path, key === "previousReport" ? await annualReportFixture() : Buffer.from(await book.xlsx.writeBuffer()));
-    const source = (await sources.register([path], "file")).find((item) => item.name === name)!;
-    chosen.files[key] = await sources.files(source.id);
+    chosen.files[key] = await sources.upload([path]);
   }
   flow = makeFlow([dailyCashTool], 30000);
   const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text: "일일자금일보 작성" }); await done;
@@ -218,12 +216,12 @@ it("does not reuse answers when the pinned source changed", async () => {
   expect(getRun(db, runId).status).toBe("waiting_user"); expect(tool.execute).toHaveBeenCalledTimes(1); expect(flow.artifacts(threadId)).toEqual([]);
 });
 
-it("rejects missing, extra, invalid dates and unregistered file paths before calling the tool", async () => {
+it("rejects missing, extra, invalid dates and unregistered file handles before calling the tool", async () => {
   const runId = start(); const actionId = getRunAction(db, runId)!.id;
   await expect(flow.submit(runId, actionId, { ...input, values: {} })).rejects.toThrow("기준일");
   await expect(flow.submit(runId, actionId, { ...input, values: { businessDate: "2026-02-30" } })).rejects.toThrow("기준일");
   await expect(flow.submit(runId, actionId, { ...input, values: { ...input.values, rogue: "x" } })).rejects.toThrow("등록되지 않은");
-  await flow.submit(runId, actionId, { ...input, files: { source: [{ ...input.files.source[0], relativePath: "../outside.xlsx" }] } });
+  await flow.submit(runId, actionId, { ...input, files: { source: [{ ...input.files.source[0], id: "file:outside" }] } });
   expect(tool.execute).not.toHaveBeenCalled(); expect(getRun(db, runId).status).toBe("waiting_user");
 });
 
@@ -284,7 +282,7 @@ it("starts daily cash by asking for the three real sources without producing an 
   expect(getRun(db, runId).status).toBe("waiting_user"); expect(getRunAction(db, runId)).toMatchObject({ type: "business_tool" }); expect(flow.artifacts(threadId)).toEqual([]);
 });
 
-it("prefills Seoul's today as an editable date even without a connected folder, locking it only after the first run", async () => {
+it("prefills Seoul's today as an editable date, locking it only after the first run", async () => {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
   tool.defaults = (day) => ({ businessDate: day });
   const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text: "테스트" }); await done;
@@ -317,12 +315,6 @@ it("keeps the run and its answers after a tool error so a retry can finish it", 
   expect(getRun(db, runId).status).toBe("completed"); expect(tool.execute).toHaveBeenCalledTimes(3);
 });
 
-it("does not publish when source access is revoked during execution", async () => {
-  vi.mocked(tool.execute).mockImplementation(async () => { new WorkSources(db).remove(input.files.source[0].sourceId); return success(); });
-  const runId = start(); await flow.submit(runId, getRunAction(db, runId)!.id, input);
-  expect(getRun(db, runId).status).toBe("waiting_user"); expect(flow.artifacts(threadId)).toEqual([]);
-});
-
 it("persists workbook and PNG together and checks both fingerprints", async () => {
   const result = success(); if (result.status !== "completed") throw new Error("fixture");
   result.image = { name: "일보.png", bytes: await (await import("sharp")).default({ create: { width: 1, height: 1, channels: 4, background: "white" } }).png().toBuffer() };
@@ -344,7 +336,7 @@ it("passes Korean file names to tools in composed (NFC) form even when the file 
   // Different bytes from source.xlsx so registration does not resolve to the existing source.
   const book = new ExcelJS.Workbook(); book.addWorksheet("자료").addRows([["금액"], [200]]);
   const path = join(folder, nfd); await writeFile(path, Buffer.from(await book.xlsx.writeBuffer()));
-  const sources = new WorkSources(db); const source = (await sources.register([path], "file")).find(item => item.name !== "source.xlsx")!; const [file] = await sources.files(source.id);
+  const [file] = await new SessionFiles().upload([path]);
   const runId = start(); await flow.submit(runId, getRunAction(db, runId)!.id, { ...input, files: { source: [file] } });
   const name = vi.mocked(tool.execute).mock.calls[0][0].files.source[0].name;
   expect(name).toBe("케찹이_데모.xlsx".normalize("NFC")); expect(name).not.toBe(nfd);
@@ -470,28 +462,7 @@ it("reopens the sources for correction when the very first run rejects them, ins
   expect(getRun(db, runId).status).toBe("completed");
 });
 
-/** Registers extra workbooks next to source.xlsx and returns all connected files by name. */
-const connect = async (...names: string[]) => {
-  const sources = new WorkSources(db);
-  for (const name of names) { await writeFile(join(folder, name), output); await sources.register([join(folder, name)], "file"); }
-  const files = (await Promise.all(sources.list().map((source) => sources.files(source.id)))).flat();
-  return (name: string) => files.find((file) => file.name === name)!;
-};
 const begin = async () => { const { runId, done } = flow.workflows()[0].start({ threadId, workspaceId: "default", text: "테스트" }); await done; return runId; };
-const byName = (pattern: RegExp): BusinessTool["suggestFiles"] => (files) => ({ candidates: { source: files.flatMap((file, index) => pattern.test(file.name) ? [index] : []) }, context: { rule: String(pattern) } });
-
-it("starts by looking through connected sources and prefills only a file that is clearly the one", async () => {
-  const file = await connect("other.xlsx"); tool.suggestFiles = byName(/^source/);
-  const runId = await begin(); const action = getRunAction(db, runId) as BusinessAction;
-  expect(getRun(db, runId).status).toBe("waiting_user");
-  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
-  expect(action.fileSearch).toEqual({ connected: true, problems: [], fields: { source: { status: "found", candidates: [file("source.xlsx")] } } });
-  expect(tool.execute).not.toHaveBeenCalled();
-  expect(readTrace(db, runId).find((event) => event.payload.phase === "discover")?.payload).toMatchObject({ connected: true, fields: { source: { status: "found", candidates: 1 } } });
-  await flow.submit(runId, action.id, { ...action.input, values: input.values });
-  expect(getRun(db, runId).status).toBe("completed");
-  expect((getRunAction(db, runId) as BusinessAction | undefined)?.fileSearch).toBeUndefined();
-});
 
 it("answers a question about the finished result from its record instead of opening a new run's card", async () => {
   const { converse, prompts } = scripted({ kind: "reply", message: "총 원화는 100원입니다." }, { kind: "retry" }, new Error("down"));
@@ -507,66 +478,14 @@ it("answers a question about the finished result from its record instead of open
   for (const text of ["내일 날짜로 다시 만들어줘", "합계 알려줘"]) { const runId = await start(text); expect(getRun(db, runId).status).toBe("waiting_user"); flow.cancel(runId); }
 });
 
-it("leaves several candidates for the person unless the model can name one from the file names", async () => {
-  const file = await connect("source-old.xlsx"); tool.suggestFiles = byName(/^source/);
-  let runId = await begin(); let action = getRunAction(db, runId) as BusinessAction;
-  expect(action.input.files).toEqual({});
-  expect(action.fileSearch!.fields.source).toEqual({ status: "choose", candidates: [file("source-old.xlsx"), file("source.xlsx")] });
-  flow.cancel(runId);
-  const model = scripted({ picks: { source: ["c1"] }, reasons: { source: "이름에 old가 없는 최신 파일" } }, { picks: { source: ["c9"] } }, { picks: { source: ["c0", "c1"] } });
-  flow = chatFlow([tool], model.converse);
-  runId = await begin(); action = getRunAction(db, runId) as BusinessAction;
-  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
-  expect(action.fileSearch!.fields.source).toMatchObject({ status: "suggested", reason: "이름에 old가 없는 최신 파일" });
-  expect(model.prompts[0]).toMatchObject({ context: { rule: "/^source/" }, fields: [{ key: "source", multiple: false, candidates: [{ id: "c0", path: "source-old.xlsx" }, { id: "c1", path: "source.xlsx" }] }] });
-  // A pick outside the candidates, or two files for a single-file field, is not accepted.
-  for (let attempt = 0; attempt < 2; attempt++) { flow.cancel(runId); runId = await begin(); expect((getRunAction(db, runId) as BusinessAction).input.files).toEqual({}); }
-});
-
-it("looks again from the card, keeping a manual pick and replacing only what an earlier look filled in", async () => {
-  let file = await connect(); tool.suggestFiles = byName(/^source/); tool.defaults = () => ({ businessDate: "2026-10-15" });
-  const runId = await begin(); let action = getRunAction(db, runId) as BusinessAction;
-  expect(action.input.files).toEqual({ source: [file("source.xlsx")] });
-  file = await connect("source-new.xlsx", "manual.xlsx");
-  await flow.findSources(runId, action.id, { values: { businessDate: "2026-10-20" }, files: action.input.files });
-  action = getRunAction(db, runId) as BusinessAction;
-  expect(action.input).toEqual({ values: { businessDate: "2026-10-20" }, files: {} });
-  expect(action.fileSearch!.fields.source.status).toBe("choose");
-  await flow.findSources(runId, action.id, { values: action.input.values, files: { source: [file("manual.xlsx")] } });
-  action = getRunAction(db, runId) as BusinessAction;
-  expect(action.input.files).toEqual({ source: [file("manual.xlsx")] });
-  await flow.submit(runId, action.id, action.input);
-  await expect(flow.findSources(runId, action.id, action.input)).rejects.toThrow();
-});
-
-it("reports no connected folder and an unreadable one without failing the start", async () => {
-  const sources = new WorkSources(db); for (const source of sources.list()) sources.remove(source.id);
-  tool.suggestFiles = byName(/^source/);
-  let runId = await begin();
-  expect((getRunAction(db, runId) as BusinessAction).fileSearch).toEqual({ connected: false, problems: [], fields: { source: { status: "none", candidates: [] } } });
-  flow.cancel(runId);
-  await sources.register([folder], "folder"); await rm(join(folder, "source.xlsx"));
-  db.prepare("UPDATE work_sources SET path = ? WHERE kind = 'folder'").run(join(folder, "missing"));
-  runId = await begin();
-  expect((getRunAction(db, runId) as BusinessAction).fileSearch).toMatchObject({ connected: true, problems: [expect.stringContaining("business-tool-")], fields: { source: { status: "none" } } });
-});
-
-it("names daily cash candidates from the work date and the usual document names", () => {
-  const files = ["261013_자금현황표[KC].xlsx", "261012_자금현황표[KC].xlsx", "10월 3주 주간자금계획.xlsx", "2026 일일자금일보.xlsx", "기타.xlsx"].map((name) => ({ name, relativePath: name }));
-  expect(dailyCashTool.suggestFiles!(files, { workDate: "2026-10-14" })).toEqual({ candidates: { cashStatus: [0], weeklyPlans: [2], previousReport: [3] }, context: { workDate: "2026-10-14", reportDate: "2026-10-13", cashStatusNamePrefix: "261013_" } });
-  expect(dailyCashTool.suggestFiles!(files, { workDate: "2026-10-20" }).candidates.cashStatus).toEqual([0, 1]);
-  expect(dailyCashTool.suggestFiles!(files, {}).candidates).toEqual({ cashStatus: [0, 1], weeklyPlans: [2], previousReport: [3] });
-});
-
 it("drives daily cash by chat through partial answers, an explanation and a refused approval to the same verified report", async () => {
   const books = fixtureBooks(); const status = books.status.worksheets[0];
   status.getCell("O2").value = 108000; status.getCell("O4").value = 108000;
-  const sources = new WorkSources(db);
+  const sources = new SessionFiles();
   const chosen: BusinessInput = { values: { workDate: "2026-10-14" }, files: {} };
   for (const [key, book, name] of [["previousReport", books.report, "report.xlsx"], ["weeklyPlans", books.weekly, "weekly.xlsx"], ["cashStatus", books.status, "KC.xlsx"]] as const) {
     const path = join(folder, name); await writeFile(path, key === "previousReport" ? await annualReportFixture() : Buffer.from(await book.xlsx.writeBuffer()));
-    const source = (await sources.register([path], "file")).find((item) => item.name === name)!;
-    chosen.files[key] = await sources.files(source.id);
+    chosen.files[key] = await sources.upload([path]);
   }
   const plans = (amount: string) => [{ direction: "out", description: "당일 추가 지급", party: "추가 거래처", amount }, { direction: "in", description: "당일 추가 입금", party: "입금 거래처", amount: "1000" }];
   const model = scripted(

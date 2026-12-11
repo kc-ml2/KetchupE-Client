@@ -1,7 +1,7 @@
 import { agentErrorMessage } from "@lib/agentErrorMessage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RunStatus, RunAction, AgentStreamEvent, AppliedContext, CitationSummary, KetchupEAgentAPI } from "@app-types/Agent.types";
-import type { WorkFile } from "@app-types/WorkSource.types";
+import type { WorkFile } from "@app-types/WorkFile.types";
 
 export type RunView = {
   runId: string | null;
