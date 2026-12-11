@@ -10,21 +10,19 @@ import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn() }));
 vi.mock("node:child_process", () => mocks);
 import { exportWithLibreOffice, libreOfficeExecutable } from "./libreOffice.ts";
-import { serviceConfig } from "../../agent/serviceConfig.ts";
 
 let directory = "";
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 afterEach(async () => {
-  serviceConfig.libreOffice.path = "";
   Object.defineProperty(process, "platform", platform);
   vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 async function fixture() {
   directory = await mkdtemp(join(tmpdir(), "lo-test-"));
-  const executable = join(directory, "soffice");
+  const executable = join(directory, process.platform === "win32" ? "soffice.com" : "soffice");
   await writeFile(executable, "fixture", { mode: 0o700 });
-  serviceConfig.libreOffice.path = executable;
+  vi.stubEnv("PATH", directory);
   const input = join(directory, "한글 '$name.xlsx"), sheet = '한글 " target';
   const book = new ExcelJS.Workbook();
   book.addWorksheet(sheet).pageSetup.printArea = "A1:A3";
@@ -32,6 +30,12 @@ async function fixture() {
   await writeFile(input, original);
   return { executable, input, pdf: join(directory, "report.pdf"), sheet, original };
 }
+
+it("treats LibreOffice as unavailable when automatic discovery finds no executable", async () => {
+  Object.defineProperty(process, "platform", { value: "linux" });
+  vi.stubEnv("PATH", "");
+  await expect(libreOfficeExecutable()).rejects.toThrow("LibreOffice가 설치되어 있지 않거나");
+});
 
 it.each(["calculate", "pdf"] as const)("uses an isolated profile and passes untrusted names as data (%s)", async (operation) => {
   const { executable, input, pdf, sheet, original } = await fixture();

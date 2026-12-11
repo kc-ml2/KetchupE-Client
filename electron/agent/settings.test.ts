@@ -11,15 +11,12 @@ decision:
 maru:
   baseUrl: https://maru.example/mcp
   apiKey: maru-key
-libreOffice:
-  path: ""
 `;
 
 it("loads desktop services from one YAML file", () => {
   expect(serviceConfig.generation.model).toBe("loki");
   expect(serviceConfig.decision.model).toBe("clef-flash");
   expect(serviceConfig.maru).toEqual({ baseUrl: "https://ketchupe.ml2-alpha.com/maru/mcp", apiKey: "" });
-  expect(serviceConfig.libreOffice.path).toBe("");
 });
 
 it("accepts direct role settings and defaults omitted role endpoints/keys", () => {
@@ -39,7 +36,6 @@ it.each([
   valid.replace("model: writer", "model: writer\n  document: other"),
   valid.replace("model: writer", "model: \"\""),
   valid.replace("model: writer", "model: 42"),
-  valid.replace("path: \"\"", "path: \"\"\n  unknown: true"),
   valid + "providers: {}\n",
   valid.replace("model: writer", "model: writer\n  model: duplicate"),
   valid.replace("maru:\n  baseUrl: https://maru.example/mcp\n  apiKey: maru-key\n", ""),

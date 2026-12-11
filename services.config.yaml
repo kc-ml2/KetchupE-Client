@@ -14,7 +14,3 @@ decision:
 maru:
   baseUrl: https://ketchupe.ml2-alpha.com/maru/mcp
   apiKey: ""
-
-# 비워 두면 기본 설치 경로와 PATH에서 soffice를 찾습니다.
-libreOffice:
-  path: ""

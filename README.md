@@ -53,7 +53,7 @@ npm run typecheck:electron
 
 KetchupE is a local single-user app with no login or credential broker. Configure model and MARU connections directly in `services.config.yaml`; the main process reads only that file. Local data is stored under `userData/local/`.
 
-All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU and the optional LibreOffice path. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. There is no telemetry export or Langfuse gateway.
+All desktop service connections are configured in `services.config.yaml`: generation, decision and MARU. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. There is no telemetry export or Langfuse gateway.
 
 ```bash
 npm run smoke:models

@@ -16,7 +16,6 @@ const schema = z.strictObject({
   generation: modelRole,
   decision: modelRole,
   maru: connection,
-  libreOffice: z.strictObject({ path: text }),
 });
 
 export type ModelRoleConfig = z.infer<typeof modelRole>;
