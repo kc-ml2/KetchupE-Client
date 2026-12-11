@@ -138,7 +138,7 @@ KetchupE/
 ### 자동 배포 (권장): GitHub Actions + Release (Windows `.exe` 전용)
 
 GitHub Actions에서 생성되는 `.exe`는 로컬 `.env`를 읽지 않습니다.
-로그인과 broker는 없으며 모델·MARU·telemetry 연결은 services.config.yaml에서 직접 설정합니다. 로컬 데이터는 userData/local에 저장합니다.
+로그인과 broker는 없으며 모델·MARU 연결은 services.config.yaml에서 직접 설정합니다. 로컬 데이터는 userData/local에 저장합니다.
 서비스 설정은 저장소의 `services.config.yaml`에서 설정하며 main 번들에 포함되므로 변경 후 재빌드해야 합니다.
 독립 진단 도구도 같은 YAML을 사용합니다. 자세한 내용은 [README](README.md#development)와 [아키텍처 문서](docs/KETCHUPE_V3_ARCHITECTURE.md)를 참고하세요.
 

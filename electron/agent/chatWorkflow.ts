@@ -51,8 +51,6 @@ export type ChatWorkflowOptions = {
   limits?: Partial<ChatLimits>;
   /** Extra fields for the run.started payload (variant, app version, corpus fingerprints, …); a function is read per run. */
   runMetadata?: Record<string, unknown> | (() => Record<string, unknown>);
-  /** Called when a run stops running (completed, abstained, waiting_user, failed, cancelled). */
-  onRunSettled?: (runId: string, status: RunStatus) => void;
 };
 
 export type { RunHandle } from "./runLifecycle.ts";
@@ -207,8 +205,7 @@ export class ChatWorkflow {
       const seq = (this.pausedSeqs.get(runId) ?? 0) + 1;
       this.pausedSeqs.delete(runId);
       this.options.emit?.({ runId, seq, type: "failed", payload: { code: "CANCELLED", message: "cancelled" } });
-      this.notifySettled(runId, "cancelled");
-    }
+      }
   }
 
   private createContext(runId: string, threadId: string, workspaceId: string, state: PolicyState, contextText: string): RunContext {
@@ -323,15 +320,6 @@ export class ChatWorkflow {
   private settle(run: RunContext, status: RunStatus): void {
     this.running.delete(run.runId);
     if (status === "waiting_user") this.pausedSeqs.set(run.runId, run.seq);
-    this.notifySettled(run.runId, status);
-  }
-
-  private notifySettled(runId: string, status: RunStatus): void {
-    try {
-      this.options.onRunSettled?.(runId, status);
-    } catch (error) {
-      console.warn("[chat] onRunSettled failed:", error);
-    }
   }
 
   /** The policy.decided payload is the PolicyTransition record; observation and outcome are filled in as they happen. */

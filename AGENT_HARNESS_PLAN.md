@@ -115,7 +115,7 @@ React ─ IPC ─ Harness.start(text)
 
 - **결정론 계산과 검증 분리:** daily_cash는 모델 없이 계산하고 `checks`가 모두 통과해야 완료된다. 엑셀도 QuickJS 격리 실행, 결과 해시, 원천 fingerprint를 검사한다. 업계 권장("위험 행동은 전용 도구, 검증은 별도")과 맞다.
 - **요청 단일 소유와 순서 보장:** Harness가 run ID와 이벤트 seq를 단일하게 관리하고, 대기 상태는 재시작 후에도 살아남는다. OpenAI `RunState`·LangGraph 체크포인터와 같은 역할을 이미 한다.
-- **trace와 telemetry:** 모든 단계가 SQLite trace로 남고 로컬 전용 구간은 중앙 전송에서 빠진다. 에이전트 루프의 이벤트 로그로 그대로 쓸 수 있다.
+- **trace:** 모든 단계가 로컬 SQLite trace로 남는다. 중앙 telemetry는 사용하지 않는다.
 - **효과 경계:** `workflow.effect_started` 이후 전환을 막는다. 도구 단위 효과 등급으로 일반화할 출발점이다.
 - **읽기 전용 도구 레지스트리:** 스키마 검증, 시간 제한, 실패 도구 제외 재계획이 있다. 쓰기 도구 등급만 추가하면 된다.
 
@@ -221,7 +221,7 @@ daily_cash의 `movements`, `cashRows`, `accountRows` 표를 말로 고친다.
 
 ### 3.6 에이전트 루프 (AgentLoop)
 
-- **위치:** `electron/agent/loop/`. Harness에 `agent` workflow로 등록해 기존 라우팅·전환·취소·telemetry를 그대로 쓴다. 처음엔 `$agent` 명시 모드와 설정 플래그로만 켠다.
+- **위치:** `electron/agent/loop/`. Harness에 `agent` workflow로 등록해 기존 라우팅·전환·취소·로컬 trace를 그대로 쓴다. 처음엔 `$agent` 명시 모드와 설정 플래그로만 켠다.
 - **turn 구조:** Codex처럼 사용자 입력 → (모델 → 도구)* → assistant 메시지. 상호작용 도구를 부르면 run은 `waiting_user`가 되고 루프 상태를 저장한 뒤 빠져나온다. 재개 시 저장된 상태에서 이어간다.
 - **도구 카탈로그(초기):** `search_docs`, `read_source`(시트·범위·문서 청크), `run_excel_analysis`, `run_daily_cash`, `draft_document`, `export_report`, `update_plan`, `ask_user`, `propose_change`, `request_approval`, `finish`. 처음 세트는 10개 안팎으로 유지한다(겹치는 도구 금지).
 - **업무 도구의 계약:** `run_daily_cash`는 기존 `dailyCashTool.execute`를 부르고, `needs_input`이 나오면 그 필드를 `ask_user` 카드로 변환해 사용자에게 보여준다. 루프가 필드 값을 임의로 채울 수 없다(3.1의 원칙 2). `run_excel_analysis`는 기존 엑셀 플래너를 하위 루프로 부르거나, 단계 4b에서 플래너의 inspect/execute를 루프의 도구로 펼친다.
@@ -322,7 +322,7 @@ daily_cash의 `movements`, `cashRows`, `accountRows` 표를 말로 고친다.
 - 사용자 텍스트·파일 내용·도구 결과는 데이터이며 지시가 아니다(현재 라우팅·엑셀 프롬프트 원칙 유지).
 - 라우팅·생성 실패 시 모델이나 workflow를 자동으로 바꾸지 않는다.
 - 계정별 runtime·DB·출력 폴더 격리, 세션 바인딩 IPC, 렌더러의 파일·DB 직접 접근 금지는 그대로다.
-- 로컬 전용 구간은 중앙 telemetry로 나가지 않는다.
+- 실행 trace는 로컬에만 남긴다.
 
 ## 6. 위험과 열린 질문
 

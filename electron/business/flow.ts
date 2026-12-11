@@ -72,7 +72,7 @@ export class BusinessFlow {
 
   private start(tool: BusinessTool, input: WorkflowStartInput) {
     const { runId } = startWorkflowRun(this.db, { threadId: input.threadId, goal: input.text, kind: tool.id, retrievalProfile: "local", policyProfile: `${tool.id}@${tool.version}`, answerProfile: "deterministic" }, input.runId);
-    this.mark(runId, "run.started", { toolId: tool.id, version: tool.version, telemetry: tool.telemetry });
+    this.mark(runId, "run.started", { toolId: tool.id, version: tool.version });
     let initial = emptyInput(), checkpoint: Record<string, unknown> | undefined;
     let fingerprints: Job["fingerprints"] = {}, baseArtifactId: string | undefined;
     if (tool.editable) {
@@ -536,13 +536,9 @@ export class BusinessFlow {
     }
     this.ask(runId, `${message}\n\n${this.tools.get(this.job(runId).toolId)?.editable ? "채팅으로 추가 지시를 보내거나 📎로 파일을 더 첨부해 이어갈 수 있습니다." : "입력을 고친 뒤 다시 실행할 수 있습니다. 원천 파일이나 작업일을 바꿔야 하면 작업을 중단하고 새로 시작하세요."}`);
   }
-  /**
-   * The one writer of a run's trajectory. Every record stays in the local trace; a tool that declares `telemetry: "trajectory"` also has
-   * these records exported centrally. `detail` holds IDs, field keys, counts and timings only; what was said goes in `text`, which the
-   * exporter treats by the telemetry content mode (hashed in `ops`, redacted in `redacted_eval`, as written in `internal_full`).
-   */
+  /** The one writer of a run's local trajectory. `detail` holds IDs, field keys, counts and timings; `text` holds what was said. */
   private mark(runId: string, type: TraceEventType, detail: Record<string, unknown> = {}, startedAt?: number, text?: { input?: string; output?: string }): number {
-    return new TraceWriter(this.db, runId).record(type, "runtime", { ...detail, ...(text ? { text } : {}), localOnly: true }, startedAt === undefined ? {} : { startedAt });
+    return new TraceWriter(this.db, runId).record(type, "runtime", { ...detail, ...(text ? { text } : {}) }, startedAt === undefined ? {} : { startedAt });
   }
   private event(runId: string, type: AgentStreamEvent["type"], payload: unknown, detail: Record<string, unknown> = {}, text?: { input?: string; output?: string }) {
     const traceType = type === "ask_user" ? "run.waiting_user" : type === "completed" ? "run.completed" : type === "failed" ? "run.failed" : "tool.started";

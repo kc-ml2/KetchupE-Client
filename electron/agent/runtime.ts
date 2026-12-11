@@ -25,9 +25,7 @@ import { createModelService } from "./modelService.ts";
 import { requireServiceConnection, serviceConfig } from "./serviceConfig.ts";
 import { asModelClient } from "./modelClient.ts";
 import { ANSWER_PROMPT_VERSION, assignVariant, POLICY_VARIANTS } from "./policy.ts";
-import { loadTelemetrySettings } from "./settings.ts";
-import { interactionScore, LangfuseExporter, loadInstallId } from "./telemetry.ts";
-import type { InteractionKind } from "../../src/app-types/Agent.types.ts";
+import { loadInstallId } from "./installId.ts";
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
 import { excludedMaruStorages, ensureWorkspace, getRunAction } from "./store.ts";
 import { MaruClient } from "./maru.ts";
@@ -48,10 +46,6 @@ export type AgentRuntime = {
   resumeRun: (runId: string, text: string, files?: WorkFile[]) => void;
   cancelRun: (runId: string) => Promise<void>;
   harness: Harness;
-  telemetry: LangfuseExporter;
-  variant: string;
-  variants: string[];
-  recordInteractionScore: (runId: string, kind: InteractionKind) => void;
   quiesce: () => void;
   authorizeThread: (threadId: string) => Promise<void>;
   sourcePath: (path: string) => Promise<string>;
@@ -78,12 +72,10 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const lifetime = new AbortController();
   let stopped = false;
   let draining: Promise<unknown> | undefined;
-  const telemetrySettings = loadTelemetrySettings();
   const installId = loadInstallId(options.userData);
   // Variant is fixed for the process lifetime so every run in a session lands in one arm.
-  const variant = assignVariant(installId, telemetrySettings.variant);
+  const variant = assignVariant(installId);
   const policyProfile = POLICY_VARIANTS[variant];
-  const telemetry = new LangfuseExporter(db, () => telemetrySettings, { installId, appVersion: options.appVersion, os: process.platform });
   const emit = (event: AgentStreamEvent): void => harness.forward(event);
   const maruConnection = requireServiceConnection(serviceConfig.maru, "maru");
   const maru = new MaruClient(
@@ -121,8 +113,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     emit,
     runMetadata: () => ({ variant, appVersion: options.appVersion, installId }),
   });
-  telemetry.appSession(variant);
-
   const canvas = new CanvasFlow({
     db,
     model: harnessModel,
@@ -196,7 +186,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     route: (message, routes, signal, context) => routeMessage(models.decision, message, signal, routes, context),
     authorizeThread: (threadId, signal) => maruAccess.authorizeThread(threadId, AbortSignal.any([signal, accessSignal()])),
     emit: options.emitAgentEvent,
-    onSettled: (runId) => telemetry.exportRun(db, runId),
   });
 
   const quiesce = () => {
@@ -215,10 +204,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     startMessage: async (input) => harness.start(input),
     resumeRun: (runId, text, files) => { harness.resume(runId, text, files); },
     cancelRun: (runId) => harness.cancel(runId),
-    telemetry,
-    variant,
-    variants: Object.keys(POLICY_VARIANTS),
-    recordInteractionScore: (runId, kind) => telemetry.score(interactionScore(runId, kind)),
     quiesce,
     authorizeThread,
     sourcePath: (path) => maruAccess.sourcePath(path, accessSignal()),
@@ -229,7 +214,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       await toolsReady;
       await Promise.all(additionalServers.map(({ connection }) => connection.close()));
       await maru?.close();
-      await telemetry.stop();
       db.close();
     },
   };

@@ -143,15 +143,4 @@ CREATE TABLE IF NOT EXISTS interaction_events (
   created_at TEXT NOT NULL,
   metadata TEXT
 );
-CREATE TABLE IF NOT EXISTS telemetry_outbox (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('run', 'trace', 'score')),
-  run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
-  payload TEXT,
-  created_at TEXT NOT NULL,
-  sent_at TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT
-);
-CREATE INDEX IF NOT EXISTS telemetry_outbox_pending ON telemetry_outbox(sent_at, created_at);
 `;

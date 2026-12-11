@@ -13,7 +13,6 @@ import { ToolRegistry } from "./toolRegistry.ts";
 import { appendMessage, excludedMaruStorages, createThread, deleteThread, ensureWorkspace, getRun, listThreads, loadThread, setCollectionActive } from "./store.ts";
 import type { SearchTools } from "./tools.ts";
 import { readTrace, transitions } from "./trace.ts";
-import { buildRunTrace } from "./telemetry.ts";
 
 const base = { taskDifficulty: 1, predictedSuccess: 0.8, evidenceSufficiency: 0.5, policyVersion: "orchestration-1" } as const;
 const search = (query: string): PolicyDecision => ({ ...base, action: "SEARCH", reasonCode: "MISSING_EVIDENCE", search: { tool: "search_documents", query } });
@@ -105,9 +104,6 @@ describe("chat workflow", () => {
     expect(getRun(db, handle.runId).status).toBe("completed");
     expect(primary).toHaveBeenCalledTimes(1);
     expect(alternate).toHaveBeenCalledTimes(1);
-    const exported = JSON.stringify(buildRunTrace(db, handle.runId, { userId: "test", identityKey: "test", contentMode: "internal_full", environment: "test", tenantId: "test", resource: {} })?.payload);
-    expect(exported).toContain("[TOOL_ARGUMENTS_OMITTED]");
-    expect(exported).not.toMatch(/private-product-query|private-product-result|private-final-answer/);
   });
 
   it("answers a provider-free file request with cited MARU excerpts without downloading the full file", async () => {

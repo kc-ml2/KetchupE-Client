@@ -14,13 +14,13 @@ export const WORK_SOURCES_ROUTE: WorkflowRoute = {
   examples: ["ERP 엑셀을 연결해서 입출금 내역을 확인해줘", "이 폴더의 자료를 참고할 수 있게 설정해줘", "엑셀에서 필요한 항목을 가져오고 싶어"],
   requiredInputs: ["사용자가 지정한 로컬 파일 또는 폴더", "시트와 열의 매핑"],
 };
-/** Local input collection shared by registered workflows; no financial data enters a model or telemetry. */
+/** Local input collection shared by registered workflows; financial data stays in the local trajectory. */
 export class WorkSourcesFlow {
   constructor(private readonly db: DatabaseSync, private readonly emit: (event: AgentStreamEvent) => void) {}
 
   start(input: WorkflowStartInput, kind: "work_sources" | "daily_cash"): RunHandle {
     const { runId } = startWorkflowRun(this.db, { threadId: input.threadId, goal: input.text, kind, retrievalProfile: "local", policyProfile: "work-sources-v1", answerProfile: "local" }, input.runId);
-    new TraceWriter(this.db, runId).record("run.started", "runtime", { localOnly: true, workflow: kind });
+    new TraceWriter(this.db, runId).record("run.started", "runtime", { workflow: kind });
     this.ask(runId, kind === "daily_cash"
       ? "일일자금일보 자료 준비를 시작합니다. 사용할 원천 파일과 추출 매핑을 지정해 주세요. 현재는 자료 검증까지 지원하며 최종 보고서 계산·출력은 아직 연결되지 않았습니다."
       : "참고할 로컬 파일·폴더와 가져올 항목을 지정해 주세요. 저장된 매핑이 있으면 불러와 검증할 수 있습니다.");
@@ -82,7 +82,7 @@ export class WorkSourcesFlow {
   }
 
   private event(runId: string, type: AgentStreamEvent["type"], payload: unknown, traceType: "run.waiting_user" | "run.completed" | "run.failed") {
-    const seq = new TraceWriter(this.db, runId).record(traceType, "runtime", { localOnly: true });
+    const seq = new TraceWriter(this.db, runId).record(traceType, "runtime", {});
     this.emit({ runId, seq, type, payload });
   }
 }

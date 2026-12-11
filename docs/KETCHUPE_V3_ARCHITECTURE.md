@@ -17,7 +17,6 @@ React → trusted-renderer preload IPC → request Harness (one local runtime)
 
 Local state → userData/local/agent.sqlite
 Search data → shared storages remote (MARU); downloaded documents cached per account
-Telemetry → durable outbox → service-owned OTLP gateway → Langfuse
 ```
 
 | Component | Owns | Entry point |
@@ -64,7 +63,7 @@ The **작업 변경** control lets a user correct any running or waiting workflo
 
 A request may switch at most twice and cannot revisit a selected workflow. The selected-workflow trace persists this limit across restarts. Each executor keeps its own domain budget; routing is separately timed and workflow transitions are bounded. This is correction of a misrouted request, not a general workflow graph or automatic multi-task composition engine.
 
-All executor events pass through the Harness, which assigns one increasing renderer sequence per request. `workflow_changed` moves the UI between text/input-card and Canvas views, clearing stale streaming text and controls. Multiple trace writers allocate sequence numbers from SQLite. Any locally restricted stage keeps the combined request out of central telemetry, except that a business tool declaring `telemetry: "trajectory"` exports a trajectory of its own stages, with text subject to the content mode ([business tools](BUSINESS_TOOLS.md)); tool-derived handoff reasons are omitted and other reasons follow the configured content mode.
+All executor events pass through the Harness, which assigns one increasing renderer sequence per request. `workflow_changed` moves the UI between text/input-card and Canvas views, clearing stale streaming text and controls. Multiple trace writers allocate sequence numbers from SQLite. Trace events are local-only: there is no central telemetry, OTLP outbox or Langfuse export.
 
 ## RAG, retrieval, and context
 
@@ -91,15 +90,14 @@ Answers stream provisionally before final citation validation. A valid citation 
 
 - **MARU:** storage browsing, search and authorized document download. Every accessible storage except those turned off by the person (on by default; turned-off ones too when the question mentions MARU) is searched by `search_documents`: the question is reduced to up to three literal keywords, `find_storage` runs per keyword × storage with `include_content`, and about 1,000 characters around the first hit of the best-matching files become citable evidence. MARU matching is literal (ripgrep over files and pre-extracted PDF/Office/HWP text), not semantic. `read_external_document` reads a discovered document's extracted text without downloading it. Opening a citation re-authorizes the exact document, checks HTTPS/origin/size, and caches the file locally. Signed URLs stay out of prompts and trace.
 - **Model service:** fixed role configuration and OpenAI-compatible transport. It does not own local state or business calculations.
-- **Telemetry:** local SQLite remains authoritative. The outbox retries delivery to the service-owned gateway; desktop builds do not contain Langfuse secrets. Content modes are `ops`, `redacted_eval`, and `internal_full`; redaction is not a guarantee that all personal data is removed. External tool results are excluded from central telemetry.
 
 Generic read-only MCP tools register through `RuntimeOptions.readOnlyMcpServers` with an explicit application-reviewed allowlist. The policy uses `call_tool` with a namespaced ID and schema-validated arguments; MARU discovery uses the same executor. All strategies use model selection when tools are registered, so `always-search` and `gated` no longer skip capability selection based on provider-name keywords. This adds policy model calls relative to those fast paths. On failure, the policy can select another suitable tool within the remaining budget; failed tool IDs are excluded for that run. This is bounded replanning, not guaranteed provider equivalence or remote-write failover.
 
-Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); MARU semantics live in [maru.ts](../electron/agent/maru.ts). Telemetry behavior lives in [telemetry.ts](../electron/agent/telemetry.ts) and [telemetry-gateway.ts](../scripts/telemetry-gateway.ts).
+Connection semantics live in [mcp.ts](../electron/agent/mcp.ts); MARU semantics live in [maru.ts](../electron/agent/maru.ts).
 
 ## Constraints and unfinished validation
 
-- Local storage does not mean offline operation: selected context reaches the generation endpoint and configured telemetry reaches the gateway.
+- Local storage does not mean offline operation: selected context reaches the generation endpoint; local trace history is not exported.
 - Workspace IDs and storage on/off switches are not authorization boundaries. MARU references are persisted per thread; history loading, context reuse, and citation opening recheck remote access. Existing on-screen content and user-copied memory/exports cannot be remotely erased. Remote MARU group authorization still requires live integration validation.
 - Filesystem artifacts and SQLite are not one atomic transaction. Source hashes do not preserve old source content. A model alias does not pin an immutable model checkpoint.
 - Outbox delivery is at least once; central deduplication is required. Retry count and outbox storage are not globally bounded. No production throughput, latency SLO, or region-failure guarantee has been established.

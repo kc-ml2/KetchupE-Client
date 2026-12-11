@@ -66,7 +66,6 @@ export type CanvasFlowOptions = {
   model: ModelClient;
   profile: PolicyProfile;
   emit?: (event: AgentStreamEvent) => void;
-  onRunSettled?: (runId: string, status: RunStatus) => void;
   /** Harness knobs varied by benchmarks; defaults are the product values. */
   limits?: { anchorContextMaxChars?: number };
   /** Replaces the preset guidance line of the draft prompt (prompt-axis experiments). */
@@ -377,11 +376,6 @@ export class CanvasFlow {
 
   private settle(runId: string, status: RunStatus): void {
     if (status !== "waiting_user") this.seqs.delete(runId);
-    try {
-      this.options.onRunSettled?.(runId, status);
-    } catch (error) {
-      console.warn("[canvas] onRunSettled failed:", error);
-    }
   }
 
   private emit(runId: string, type: AgentStreamEvent["type"], payload: unknown): void {

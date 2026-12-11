@@ -59,7 +59,6 @@ export function registerAgentHandlers(runtime: AgentRuntime, handle: typeof ipcM
   handle("agent:switchWorkflow", (_event, runId: unknown, text: unknown, mode: unknown) => runtime.harness.switchWorkflow(z.string().min(1).parse(runId), z.string().trim().min(1).max(20000).parse(text), z.string().min(1).optional().parse(mode)));
   handle("agent:recordInteraction", (_event, runId: string, kind: InteractionKind) => {
     recordInteraction(db, runId, kind);
-    runtime.recordInteractionScore(runId, kind);
   });
 
   handle("agent:openCitation", async (_event, runId: string, evidenceId: string) => {
@@ -67,7 +66,6 @@ export function registerAgentHandlers(runtime: AgentRuntime, handle: typeof ipcM
     if (!row) throw new Error("citation not found");
     const path = await runtime.sourcePath(row.path);
     recordInteraction(db, runId, "citation_opened", { evidenceId });
-    runtime.recordInteractionScore(runId, "citation_opened");
     assertActive();
     const error = await shell.openPath(path);
     if (error) throw new Error(error);

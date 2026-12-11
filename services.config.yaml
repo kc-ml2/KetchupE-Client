@@ -15,16 +15,6 @@ maru:
   baseUrl: https://ketchupe.ml2-alpha.com/maru/mcp
   apiKey: ""
 
-# 데스크톱의 OTLP outbox 전송 설정. endpoint가 비어 있으면 전송하지 않습니다.
-# 별도 telemetry-gateway 프로세스의 LANGFUSE_* 운영 비밀은 여기에 넣지 않습니다.
-telemetry:
-  endpoint: ""
-  token: ""
-  contentMode: ops # ops | redacted_eval | internal_full
-  environment: production
-  tenantId: public
-  variant: ""
-
 # 비워 두면 기본 설치 경로와 PATH에서 soffice를 찾습니다.
 libreOffice:
   path: ""

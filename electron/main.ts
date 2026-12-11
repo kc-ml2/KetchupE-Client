@@ -383,7 +383,7 @@ app.on("before-quit", (event) => {
   // Local runtime shutdown drains IPC and workers; app data stays on disk.
   scope?.block();
   // An open native dialog can block the drain; never let it keep the app from quitting.
-  // SQLite and the telemetry outbox are durable across an abrupt exit.
+  // Local SQLite state is durable across an abrupt exit.
   void Promise.race([stopLocalAgent(), new Promise((resolve) => setTimeout(resolve, 10_000))])
     .finally(() => app.exit());
 });

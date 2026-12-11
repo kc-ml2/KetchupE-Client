@@ -72,7 +72,7 @@ it("resumes export after DB reopen, keeps originals, and only publishes validate
     const timings = db.prepare("SELECT payload, duration_ms FROM trace_events WHERE run_id=? AND type='model.completed'").all(revised.runId);
     expect(timings).toHaveLength(3);
     for (const row of timings) {
-      expect(JSON.parse(String(row.payload))).toMatchObject({ phase: "model", localOnly: true, durationMs: expect.any(Number) });
+      expect(JSON.parse(String(row.payload))).toMatchObject({ phase: "model", durationMs: expect.any(Number) });
       expect(row.duration_ms).toBeGreaterThanOrEqual(0);
       expect(String(row.payload)).not.toContain("다시 비교");
     }

@@ -19,7 +19,7 @@ The exact types are [AgentWorkflow](../electron/agent/workflows.ts), [WorkflowRo
 1. Choose a unique route `id` and persisted `kind`. Provide a description, examples, and required inputs for Clef routing. Describe execution intent and scope, distinguishing it from general explanations (`chat`) and evidence lookups (`rag`). Missing inputs should not prevent routing. Excel tasks without a dedicated executor use `excel_work`; user-created reusable workflow registration is not yet supported.
 2. Implement `start`, optional text `resume`, and `cancel`. Adopt `input.runId` with `startWorkflowRun` and return that same ID with a `done` promise. Collect missing inputs before executing. `cancel` must resolve only after in-flight work has drained; the Harness can then safely start a replacement.
 3. Persist domain messages, stage, and versioned resume payload. The Harness creates the initial run and user message. A waiting task must resume from the DB without a live Promise.
-4. Register the executor in runtime and wire credentials, shutdown, cancellation, and telemetry filtering.
+4. Register the executor in runtime and wire credentials, shutdown, cancellation and local trace handling.
 5. Reuse the existing chat UI for text questions. Structured actions require coordinated changes to shared types, IPC, preload, renderer API, and components. Add a launcher shortcut only if useful.
 
 | Transition | Required behavior |
@@ -79,7 +79,7 @@ This illustrates the search payload; decisions still require the other fields in
 
 All policy strategies defer to model selection when registered tools exist, including requests with no provider name. A failed lookup becomes a tool-error observation and is excluded for the rest of that run; the next policy step may select another suitable read-only tool within the remaining budget. Invalid arguments remain repairable. This is model replanning, not a guarantee that two providers have equivalent datasets. The policy must preserve explicit source scope, avoid bypassing denied access, and explain incomplete results. No writes are exposed and no failed call is automatically retried by the registry.
 
-Tool arguments, results and derived final answers from generic calls are excluded from central telemetry even in internal content mode. Local policy traces still contain the decision arguments: do not put credentials or signed URLs in arguments. Use connection authentication and opaque references instead.
+Tool arguments, results and derived final answers stay in local policy traces and are never exported centrally. Do not put credentials or signed URLs in arguments; use connection authentication and opaque references instead.
 
 BusinessTool workers do not receive runtime MCP clients: remote dependencies require explicit worker-safe wiring or a dedicated workflow.
 

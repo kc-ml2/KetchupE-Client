@@ -12,21 +12,10 @@ const modelRole = z.strictObject({
 });
 const connection = z.strictObject({ baseUrl: text, apiKey: text });
 
-export const TELEMETRY_CONTENT_MODES = ["ops", "redacted_eval", "internal_full"] as const;
-export type TelemetryContentMode = (typeof TELEMETRY_CONTENT_MODES)[number];
-
 const schema = z.strictObject({
   generation: modelRole,
   decision: modelRole,
   maru: connection,
-  telemetry: z.strictObject({
-    endpoint: text,
-    token: text,
-    contentMode: z.enum(TELEMETRY_CONTENT_MODES).default("ops"),
-    environment: z.string().default("production"),
-    tenantId: z.string().default("public"),
-    variant: text,
-  }),
   libreOffice: z.strictObject({ path: text }),
 });
 

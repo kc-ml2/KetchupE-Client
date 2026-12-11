@@ -31,7 +31,6 @@ React UI → typed preload IPC → request Harness (created by the account runti
                                └─ business tool → BusinessFlow → business worker
 
 Product state and run history → local SQLite
-Observability → telemetry outbox → service-owned OTLP gateway → Langfuse
 ```
 
 - **Evidence sources**: answers and draft references come only from the shared storages the authenticated account can read (MARU). Search is a literal keyword match over MARU-extracted text; there is no local folder index.
@@ -59,7 +58,7 @@ npm run typecheck:electron
 
 KetchupE is a local single-user app with no login or credential broker. Configure model and MARU connections directly in `services.config.yaml`; the main process reads only that file. Local data is stored under `userData/local/`.
 
-All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU, telemetry and the optional LibreOffice path. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. The separate telemetry gateway's `LANGFUSE_*` settings remain server-process environment variables.
+All desktop service connections are configured in `services.config.yaml`: generation, decision, MARU and the optional LibreOffice path. Direct `baseUrl` and `apiKey` values are required for model and MARU connections. The desktop main process does not load `.env`; standalone model/MARU diagnostics read the same YAML file. There is no telemetry export or Langfuse gateway.
 
 ```bash
 npm run smoke:models
@@ -82,15 +81,14 @@ MARU currently supports storage browsing and search with cited content, plus doc
 | Natural-language Excel work (`excel_work`) | [excel/](electron/excel/), [excel.worker.ts](electron/workers/excel.worker.ts)                                                                                |
 | Shared-storage search and source files     | [maru.ts](electron/agent/maru.ts), [work/](electron/work/), [workers/](electron/workers/)                                                                     |
 | Conversation, task state and input cards   | [AgentPage.tsx](src/Pages/AgentPage.tsx), [Agent components](src/Features/Agent/components/), [Agent hooks](src/Features/Agent/hooks/)                        |
-| Database, IPC and observability            | [db/](electron/db/), [ipc/](electron/ipc/), [telemetry.ts](electron/agent/telemetry.ts)                                                                       |
+| Database and IPC                           | [db/](electron/db/), [ipc/](electron/ipc/)                                                                                                                   |
 
 ## Data and operational boundaries
 
 - `agent.sqlite` is the source of truth for conversations, runs, memory, traces and business inputs. Downloaded shared documents are cached under `userData/local/mcp-cache`. The renderer never accesses files, the database or keys directly; it uses typed IPC.
-- Local storage does not mean fully offline. Selected evidence and conversations go to the configured generation endpoint, and observability data goes to the OTLP gateway according to the configured content mode.
+- Local storage does not mean fully offline. Selected evidence and conversations go to the configured generation endpoint; run history stays in local SQLite and is not exported.
 - Business source XLSX files are read locally and never modified. Validated results are saved as new files in `userData/local/business-output`. Keeping copies of sources and automatically cleaning up result files when a conversation is deleted are not currently guaranteed.
 - Storage on/off switches are not an ACL. Access is rechecked when a conversation that used MARU documents is loaded or reused, and when a cited original is opened. Content already shown on screen, or copied or exported by the user, cannot be remotely erased.
-- Central collection uses [telemetry-gateway.ts](scripts/telemetry-gateway.ts). The desktop app contains no Langfuse secret. The default `ops` mode HMACs free text and identifiers but does not guarantee removal of all personal data.
 - There is no automatic installation of arbitrary MCP servers, no external code or SKILL execution, no multi-agent delegation and no global execution queue. Installer signing, fresh-install verification and external benchmark evaluation and promotion are separate scopes.
 
 ## Documentation

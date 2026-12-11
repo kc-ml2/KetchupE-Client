@@ -7,7 +7,6 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "dev:observe": "vite-node scripts/dev-observe.ts",
     "dev:electron": "vite",
     "build": "tsc -b && vite build",
     "build:electron": "tsc -b && vite build && electron-builder",
@@ -21,8 +20,7 @@
     "typecheck:electron": "tsc -p tsconfig.electron.json",
     "smoke:models": "vite-node scripts/model-smoke.ts",
     "eval:daily-cash-chat": "vite-node scripts/daily-cash-chat-eval.ts",
-    "probe:maru": "vite-node scripts/maru-probe.ts",
-    "telemetry:gateway": "vite-node scripts/start-telemetry-gateway.ts"
+    "probe:maru": "vite-node scripts/maru-probe.ts"
   },
   "build": {
     "appId": "com.kcml2.ketchupe",
@@ -122,7 +120,6 @@
     "ai": "^7.0.92",
     "decimal.js": "10.5.0",
     "docx": "^9.7.1",
-    "dotenv": "^16.4.5",
     "echarts": "6.1.0",
     "electron-updater": "^6.8.3",
     "exceljs": "4.4.0",

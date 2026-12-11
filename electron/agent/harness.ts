@@ -18,7 +18,6 @@ export type HarnessOptions = {
   routingModel: string;
   authorizeThread?: (threadId: string, signal: AbortSignal) => Promise<void>;
   emit?: (event: AgentStreamEvent) => void;
-  onSettled?: (runId: string) => void;
   route: Router;
 };
 
@@ -279,9 +278,5 @@ export class Harness {
     const seq = (this.seqs.get(runId) ?? 0) + 1;
     this.seqs.set(runId, seq);
     this.options.emit?.({ runId, seq, type, payload });
-    if (["ask_user", "completed", "failed"].includes(type)) {
-      try { this.options.onSettled?.(runId); }
-      catch { console.warn("[harness] telemetry export failed"); }
-    }
   }
 }
