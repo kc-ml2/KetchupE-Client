@@ -13,7 +13,7 @@ import {
 import { buildAnswerMessages, buildPolicyMessages, buildVerifyMessages } from "./policy.ts";
 import type { DecideChoice } from "./decision.ts";
 
-export type ModelCallPurpose = "policy" | "verify" | "answer" | "canvas" | "excel" | "business";
+export type ModelCallPurpose = "policy" | "verify" | "answer" | "excel" | "business";
 
 export type ModelCallInfo = {
   purpose: ModelCallPurpose;
@@ -62,14 +62,14 @@ export interface ModelClient {
   decide(state: PolicyState, profile: PolicyProfile, signal: AbortSignal): Promise<PolicyDecision>;
   verify(input: VerifyInput, profile: PolicyProfile, signal: AbortSignal): Promise<VerificationResult>;
   streamAnswer(input: AnswerInput, profile: PolicyProfile, signal: AbortSignal): AsyncIterable<AnswerEvent>;
-  /** Plain text completion (canvas classify/draft/edit). */
+  /** Plain text completion for structured business decisions. */
   complete(input: GenerationInput, profile: PolicyProfile, signal: AbortSignal): Promise<string>;
 }
 
 /** System-prompt overrides used by benchmarks and smoke probes; model IDs remain fixed by the service. */
 export type PromptOverrides = { policySystem?: string; answerSystem?: string; verifySystem?: string };
 
-/** Adapts the role functions to the existing Chat/Canvas interface without reintroducing model selection. */
+/** Adapts the fixed role functions to the workflow model interface. */
 export function asModelClient(service: ModelService, prompts: PromptOverrides = {}): ModelClient {
   return {
     get lastCall() { return service.lastCall; },

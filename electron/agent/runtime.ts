@@ -15,8 +15,7 @@ import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
-import { CanvasFlow } from "./canvas/flow.ts";
-import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE, routeMessage } from "./router.ts";
+import { CHAT_ROUTE, RAG_ROUTE, routeMessage } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
 import { createModelService } from "./modelService.ts";
 import { requireServiceConnection, serviceConfig } from "./serviceConfig.ts";
@@ -35,7 +34,6 @@ const RETRIEVAL_PROFILE = { source: "maru-excerpts" } as const;
 
 export type AgentRuntime = {
   db: DatabaseSync;
-  canvas: CanvasFlow;
   businessFlow: BusinessFlow;
   /** Routes new messages to registered workflows; replies resume their persisted owner. */
   startMessage: (input: StartRunInput) => Promise<StartRunResult>;
@@ -107,22 +105,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     emit,
     runMetadata: () => ({ variant, appVersion: options.appVersion, installId }),
   });
-  const canvas = new CanvasFlow({
-    db,
-    model: harnessModel,
-    profile: { ...policyProfile, modelAlias: models.generationModel },
-    emit,
-    // Earlier documents stored in MARU are offered as references; the thread is granted access to what it reads.
-    external: {
-      find: ({ workspaceId, queries }, signal) => maru.findFiles(queries, excludedMaruStorages(db, workspaceId), AbortSignal.any([signal, accessSignal()])),
-      load: async (threadId, document, signal) => {
-        maruAccess.record(threadId, [document]);
-        return (await maru.readDocument(document, signal)).text;
-      },
-    },
-    decide: models.decision,
-  });
-
   const excelWorkerPath = join(options.workerDir, "excel.worker.js");
   const excelJobs = (run: <J extends ExcelJob>(job: J, signal: AbortSignal) => Promise<unknown>): ExcelJobs => ({
     profile: (bytes, signal, query, inspection) => run({ kind: "profile", bytes, query, inspection }, signal) as ReturnType<ExcelJobs["profile"]>,
@@ -155,14 +137,6 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       resume: (runId, text) => chat.resumeRun(runId, text),
       cancel: async (runId) => { chat.cancelRun(runId); await chat.drain(runId); },
     },
-    {
-      ...DOC_ROUTE,
-      kind: "canvas",
-      start: (input) => canvas.start({ workspaceId: input.workspaceId, threadId: input.threadId, instruction: input.text, runId: input.runId, canvasType: input.canvas?.canvasType, anchorOnly: input.canvas?.anchorOnly }),
-      // Chat while a draft waits (reference choice or review) goes through the same Harness.resume path as every other workflow.
-      resume: (runId, text) => canvas.resume(runId, text),
-      cancel: async (runId) => { canvas.cancel(runId); await canvas.drain(runId); },
-    },
     ...businessFlow.workflows(),
   ],
     routingModel: models.decisionModel,
@@ -175,12 +149,11 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
     if (stopped) return;
     stopped = true;
     lifetime.abort();
-    draining = harness.stop().then(() => Promise.allSettled([chat.stop(), canvas.stop(), businessFlow.stop()]));
+    draining = harness.stop().then(() => Promise.allSettled([chat.stop(), businessFlow.stop()]));
   };
 
   return {
     db,
-    canvas,
     businessFlow,
     harness,
     startMessage: async (input) => harness.start(input),

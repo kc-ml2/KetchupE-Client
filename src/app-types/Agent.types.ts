@@ -1,8 +1,6 @@
 import type { BusinessAction, BusinessToolAPI } from "./BusinessTool.types";
 // Renderer-facing IPC contract. Type-only; shared with electron/ via `import type`.
-import type { ContractCanvas } from "./Canvas.types";
 import type { WorkFile, WorkFileAPI } from "./WorkFile.types";
-import type { AnchorChoiceResumeContent, CanvasEditOp, CanvasInterrupt, StartCanvasInput } from "./CanvasEdit.types";
 
 export type ThreadSummary = {
   id: string;
@@ -27,7 +25,7 @@ export type MessagePage = { messages: MessageRecord[]; hasMore: boolean };
 
 export type RunStatus = "running" | "waiting_user" | "completed" | "abstained" | "failed" | "cancelled";
 
-export type AgentStreamEventType = "workflow_changed" | "status" | "text_delta" | "ask_user" | "citation" | "completed" | "failed" | "canvas";
+export type AgentStreamEventType = "workflow_changed" | "status" | "text_delta" | "ask_user" | "citation" | "completed" | "failed";
 
 export type CitationSummary = {
   evidenceId: string;
@@ -45,7 +43,7 @@ export type AgentStreamEvent = {
 
 /** auto (default) routes the message; any other mode selects a registered workflow ID. */
 export type StartRunInput = { threadId: string; workspaceId: string; text: string; mode?: string; baseArtifactId?: string };
-/** Persisted workflow kind; chat = general answer, agent = retrieval, canvas = document drafting. */
+/** Persisted workflow kind; chat = general answer, agent = retrieval. */
 export type RunKind = string;
 export type RunAction = BusinessAction;
 export type StartRunResult = { runId: string; kind: RunKind; action?: RunAction; status?: RunStatus };
@@ -111,14 +109,5 @@ export interface KetchupEAgentAPI extends WorkFileAPI, BusinessToolAPI {
   setMemoryPinned(id: string, pinned: boolean): Promise<void>;
   confirmMemory(id: string): Promise<void>;
   deleteMemory(id: string): Promise<void>;
-
-
-  // Document authoring (canvas): one run per document, paused between edits.
-  startCanvas(input: StartCanvasInput): Promise<{ runId: string }>;
-  canvasEdit(runId: string, op: CanvasEditOp, displayText?: string): Promise<void>;
-  canvasAnchorChoice(runId: string, choice: AnchorChoiceResumeContent): Promise<void>;
-  /** 참고할 계약서 파일을 골라 올린다. 취소하면 false. */
-  loadCanvas(runId: string): Promise<{ canvas: ContractCanvas | null; interrupt: CanvasInterrupt | null }>;
-  openCanvasSource(canvasId: string, documentId: string): Promise<void>;
 
 }

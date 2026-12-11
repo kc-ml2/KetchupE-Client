@@ -2,7 +2,7 @@
 
 Current implementation, 2026-11-10. “v3” names the architecture; the release version lives in [package.json](../package.json).
 
-KetchupE is an Electron desktop app for local document search, grounded answers, document drafting, deterministic Excel tasks, and experimental LLM-planned Excel analysis. Start with the [README](../README.md) for setup, the [integration guide](WORKFLOW_INTEGRATION_GUIDE.md) to add capabilities, or [business tools](BUSINESS_TOOLS.md) for Excel contracts and Daily Cash rules. Type definitions and tests are the source of truth; this document does not duplicate their schemas.
+KetchupE is an Electron desktop app for MARU document search, grounded answers, deterministic Excel tasks, and experimental LLM-planned Excel analysis. Start with the [README](../README.md) for setup, the [integration guide](WORKFLOW_INTEGRATION_GUIDE.md) to add capabilities, or [business tools](BUSINESS_TOOLS.md) for Excel contracts and Daily Cash rules. Type definitions and tests are the source of truth; this document does not duplicate their schemas.
 
 ## Execution boundaries
 
@@ -10,7 +10,6 @@ KetchupE is an Electron desktop app for local document search, grounded answers,
 React → trusted-renderer preload IPC → request Harness (one local runtime)
                             ├─ chat → ChatWorkflow answer / handoff → generation model
                             ├─ rag → ChatWorkflow → MARU / generation model
-                            ├─ doc → CanvasFlow → MARU / generation model
                             ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                             └─ business tool → BusinessFlow → business worker
 
@@ -25,7 +24,6 @@ Search data → shared storages remote (MARU); downloaded documents cached per a
 | Tool registry | Approved read-only capability catalog, schema validation and bounded execution | [toolRegistry.ts](../electron/agent/toolRegistry.ts), [discoveryTools.ts](../electron/agent/discoveryTools.ts) |
 | ChatWorkflow / policy | General answers, bounded RAG execution and handoff proposals | [chatWorkflow.ts](../electron/agent/chatWorkflow.ts), [policy.ts](../electron/agent/policy.ts), [contracts.ts](../electron/agent/contracts.ts) |
 | Model service | Fixed generation/decision roles, OpenAI-compatible transport, streaming, usage, cancellation | [modelService.ts](../electron/agent/modelService.ts), [openAiCompatible.ts](../electron/agent/openAiCompatible.ts), [modelClient.ts](../electron/agent/modelClient.ts) |
-| Canvas | Reference selection, drafts, edits, document snapshots | [canvas/flow.ts](../electron/agent/canvas/flow.ts) |
 | Picked workbooks | Session-only native XLSX handles, bounded reads and validated replacement | [files.ts](../electron/work/files.ts), [reader.ts](../electron/work/reader.ts) |
 | Business tools | Input cards, checkpoints, worker execution, validated artifacts | [business/](../electron/business/) |
 | Renderer | Conversations, input cards, draft editing, run status | [AgentPage.tsx](../src/Pages/AgentPage.tsx), [components/](../src/Features/Agent/components/), [hooks/](../src/Features/Agent/hooks/) |
@@ -37,8 +35,8 @@ There is no login, account switch or credential broker. `services.config.yaml` s
 
 `Workspace → Thread → Run → Message / Step`. A thread has at most one `running` or `waiting_user` run; there is no global execution queue.
 
-- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `services.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification, Canvas and Excel planning). Each model role and MARU has required direct `baseUrl` and `apiKey` settings; there is no account fallback. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
-- Replies to a waiting run return to its persisted owner. A running run rejects another start; Canvas uses dedicated edit/resume actions.
+- New requests use an explicit mode, `$workflow_id`, or Clef choice-based routing over registered capabilities. Explicit selections bypass the model. `services.config.yaml` fixes `decision.model` for Clef `/v1/systemone` calls and `generation.model` for all OpenAI-compatible calls (answers, policy, verification and Excel planning). Each model role and MARU has required direct `baseUrl` and `apiKey` settings; there is no account fallback. Unknown keys are errors. Routing and generation failures never switch models or workflows. Successful model usage is recorded; failures display a friendly retry message.
+- Replies to a waiting run return to its persisted owner. A running run rejects another start.
 - Waiting state survives restart. Runs interrupted while executing are cancelled at startup, not automatically replayed. Directly picked file handles are process-local, so a resumed job requires selecting its files again after an app restart.
 - Each executor owns cancellation and terminal events. The renderer accepts matching run IDs with increasing event sequence numbers.
 
@@ -47,7 +45,6 @@ There is no login, account switch or credential broker. `services.config.yaml` s
 | `routing` | `routing` | Harness authorization and initial routing; cancellable before executor selection |
 | `chat` | `chat` | ChatWorkflow answer or handoff; no retrieval in this executor |
 | `rag` | `agent` | ChatWorkflow retrieval and read-only tools (also owns legacy agent runs) |
-| `doc` | `canvas` | CanvasFlow |
 | `daily_cash` | Same as route ID | BusinessFlow |
 | `excel_work` | `excel_work` | BusinessFlow with model planning and isolated execution |
 
@@ -57,11 +54,11 @@ Runtime creates the Harness and domain executors once per account. The Harness c
 
 ChatWorkflow can yield a schema-validated `HANDOFF` before answering, including after a retrieval observation or a resumed clarification. The Harness validates the destination, preserves the original goal and history, and starts the registered replacement. Domain input forms and validation remain mandatory. Tool/network/authentication failures never trigger automatic workflow fallback.
 
-The **작업 변경** control lets a user correct any running or waiting workflow, including Canvas and BusinessFlow. The old executor is cancelled and drained before the correction is classified (or its explicit `$workflow_id` is applied). A correction is appended to history and the new executor receives the original goal plus that correction. Failed correction routing leaves a failed request with its history intact; it does not replay the old executor. Structured edits and submissions are blocked during transfer, and old action IDs are invalidated. Completed runs cannot be switched. Once an original-file write begins, switching is refused; no rollback of external effects is implied.
+The **작업 변경** control lets a user correct any running or waiting workflow, including BusinessFlow. The old executor is cancelled and drained before the correction is classified (or its explicit `$workflow_id` is applied). A correction is appended to history and the new executor receives the original goal plus that correction. Failed correction routing leaves a failed request with its history intact; it does not replay the old executor. Structured edits and submissions are blocked during transfer, and old action IDs are invalidated. Completed runs cannot be switched. Once an original-file write begins, switching is refused; no rollback of external effects is implied.
 
 A request may switch at most twice and cannot revisit a selected workflow. The selected-workflow trace persists this limit across restarts. Each executor keeps its own domain budget; routing is separately timed and workflow transitions are bounded. This is correction of a misrouted request, not a general workflow graph or automatic multi-task composition engine.
 
-All executor events pass through the Harness, which assigns one increasing renderer sequence per request. `workflow_changed` moves the UI between text/input-card and Canvas views, clearing stale streaming text and controls. Multiple trace writers allocate sequence numbers from SQLite. Trace events are local-only: there is no central telemetry, OTLP outbox or Langfuse export.
+All executor events pass through the Harness, which assigns one increasing renderer sequence per request. `workflow_changed` resets the UI for the selected text or business-input workflow, clearing stale streaming text and controls. Multiple trace writers allocate sequence numbers from SQLite. Trace events are local-only: there is no central telemetry, OTLP outbox or Langfuse export.
 
 ## RAG, retrieval, and context
 

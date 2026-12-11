@@ -71,7 +71,7 @@ export class Harness {
       await this.options.authorizeThread?.(thread.id, controller.signal);
       controller.signal.throwIfAborted();
       const id = explicit ?? await this.choose(runId, input.text, controller.signal);
-      await this.execute(runId, id, input.canvas, controller.signal, undefined, input.baseArtifactId);
+      await this.execute(runId, id, controller.signal, undefined, input.baseArtifactId);
     });
     return { runId, kind: "routing", status: "running" };
   }
@@ -92,7 +92,7 @@ export class Harness {
         if (!(error instanceof WorkflowHandoff)) throw error;
         controller.signal.throwIfAborted();
         this.checkHandoff(runId, error.workflow);
-        await this.execute(runId, error.workflow, undefined, controller.signal, error.reason);
+        await this.execute(runId, error.workflow, controller.signal, error.reason);
       }
     });
   }
@@ -131,7 +131,7 @@ export class Harness {
         const id = explicit ?? await this.choose(runId, text, controller.signal, { currentWorkflow: this.owner(run.kind).id, originalGoal: run.goal });
         this.checkHandoff(runId, id);
         this.switching.delete(runId);
-        await this.execute(runId, id, undefined, controller.signal, "user_correction");
+        await this.execute(runId, id, controller.signal, "user_correction");
       } finally { this.switching.delete(runId); }
     });
     // Execution continues in the background, just like start/resume; routing failures are stream events.
@@ -233,7 +233,7 @@ export class Harness {
     }
   }
 
-  private async execute(runId: string, initialId: string, canvas: WorkflowStartInput["canvas"], signal: AbortSignal, reason?: string, baseArtifactId?: string): Promise<void> {
+  private async execute(runId: string, initialId: string, signal: AbortSignal, reason?: string, baseArtifactId?: string): Promise<void> {
     let id = initialId;
     while (true) {
       signal.throwIfAborted();
@@ -243,7 +243,7 @@ export class Harness {
       this.options.db.prepare("DELETE FROM run_actions WHERE run_id = ?").run(runId);
       new TraceWriter(this.options.db, runId).record("workflow.selected", "runtime", { workflow: id, kind: workflow.kind, reason });
       this.send(runId, "workflow_changed", { threadId: run.threadId, kind: workflow.kind, workflow: id, reason });
-      const handle = workflow.start({ runId, threadId: run.threadId, workspaceId: getThread(this.options.db, run.threadId).workspaceId, text: run.goal, mode: id, canvas, baseArtifactId });
+      const handle = workflow.start({ runId, threadId: run.threadId, workspaceId: getThread(this.options.db, run.threadId).workspaceId, text: run.goal, mode: id, baseArtifactId });
       if (handle.runId !== runId) throw new AgentError("INTERNAL", "Workflow did not adopt its request");
       try { await handle.done; return; }
       catch (error) {
@@ -252,7 +252,6 @@ export class Harness {
         this.checkHandoff(runId, error.workflow);
         id = error.workflow;
         reason = error.reason;
-        canvas = undefined;
       }
     }
   }

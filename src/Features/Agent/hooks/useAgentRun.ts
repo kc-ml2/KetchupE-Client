@@ -68,7 +68,6 @@ export const useAgentRun = (api: KetchupEAgentAPI | null, threadId: string | nul
   // Event bookkeeping lives in refs mutated by the listener (never inside a state updater).
   const runIdRef = useRef<string | null>(null);
   const lastSeq = useRef(0);
-  const isCanvas = useRef(false);
   const messagesChanged = useRef(onMessagesChanged);
   messagesChanged.current = onMessagesChanged;
 
@@ -79,12 +78,11 @@ export const useAgentRun = (api: KetchupEAgentAPI | null, threadId: string | nul
 
   useEffect(() => {
     bind(null);
-    isCanvas.current = false;
     setView(initial);
     if (!api || !threadId) return;
     let cancelled = false;
     void api.openRun(threadId).then((open) => {
-      if (cancelled || lastSeq.current > 0 || !open || open.kind === "canvas") return;
+      if (cancelled || lastSeq.current > 0 || !open) return;
       bind(open.runId);
       setView((current) => open.status === "waiting_user"
         ? { ...current, runId: open.runId, waitingQuestion: open.action?.question ?? "", action: open.action }
@@ -103,12 +101,11 @@ export const useAgentRun = (api: KetchupEAgentAPI | null, threadId: string | nul
         if (payload.threadId !== threadId || (event.runId === runIdRef.current && event.seq <= lastSeq.current)) return;
         bind(event.runId);
         lastSeq.current = event.seq;
-        isCanvas.current = payload.kind === "canvas";
-        setView(isCanvas.current ? initial : { ...initial, runId: event.runId, isRunning: true, phase: "deciding" });
+        setView({ ...initial, runId: event.runId, isRunning: true, phase: "deciding" });
         messagesChanged.current();
         return;
       }
-      if (isCanvas.current || event.runId !== runIdRef.current || event.seq <= lastSeq.current) return;
+      if (event.runId !== runIdRef.current || event.seq <= lastSeq.current) return;
       lastSeq.current = event.seq;
       setView((current) => reduceRunEvent(current, event));
       // Accepted form answers are persisted before execution; don't wait for the submission IPC to finish.
@@ -120,8 +117,7 @@ export const useAgentRun = (api: KetchupEAgentAPI | null, threadId: string | nul
   const attach = useCallback(
     (runId: string, action?: RunAction, status?: RunStatus) => {
       if (runIdRef.current === runId && lastSeq.current > 0) return;
-      isCanvas.current = false;
-      bind(runId);
+        bind(runId);
       setView({ ...initial, runId, action, waitingQuestion: action?.question ?? null, isRunning: !action && status !== "abstained", phase: action || status === "abstained" ? null : "deciding" });
     },
     [bind],

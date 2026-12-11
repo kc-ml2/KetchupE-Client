@@ -178,7 +178,7 @@ export function createOpenAiCompatibleClient(options: OpenAiCompatibleOptions): 
           else if (part.type === "error") throw part.error;
         }
         const usage = await result.usage;
-        report({ purpose: input.purpose ?? "canvas", modelAlias: options.model, latencyMs: Date.now() - startedAt, promptTokens: usage.inputTokens ?? 0, completionTokens: usage.outputTokens ?? 0, finishReason: await result.finishReason });
+        report({ purpose: input.purpose ?? "answer", modelAlias: options.model, latencyMs: Date.now() - startedAt, promptTokens: usage.inputTokens ?? 0, completionTokens: usage.outputTokens ?? 0, finishReason: await result.finishReason });
         return text;
       } catch (error) {
         throw toModelError(error);

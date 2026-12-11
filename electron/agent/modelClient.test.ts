@@ -51,7 +51,7 @@ it("routes policy and verification through generationStructured with schemas", a
 it("forwards plain completions to generation without selecting another model", async () => {
   const { service, generated } = serviceStub();
   const client = asModelClient(service);
-  await expect(client.complete({ prompt: "draft", purpose: "canvas" }, DEFAULT_POLICY_PROFILE, new AbortController().signal)).resolves.toBe("done");
-  expect(generated).toEqual([{ prompt: "draft", purpose: "canvas" }]);
+  await expect(client.complete({ prompt: "draft", purpose: "answer" }, DEFAULT_POLICY_PROFILE, new AbortController().signal)).resolves.toBe("done");
+  expect(generated).toEqual([{ prompt: "draft", purpose: "answer" }]);
   expect(service.generationModel).toBe("fixed-generation");
 });

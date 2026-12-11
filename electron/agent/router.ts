@@ -22,23 +22,12 @@ export const RAG_ROUTE: WorkflowRoute = {
   description: "사내 규정, 등록 문서, 공유 자료나 연결된 서비스의 실제 정보를 조회하고 근거로 답한다. 일반 지식만으로 알 수 없는 회사·파일·업무 현황을 확인한다.",
   examples: ["우리 회사 출장비 규정 알려줘", "지난달 보고서에서 현금 감소 원인 찾아줘", "조회 가능한 업무 목록을 확인해줘"],
 };
-export const DOC_ROUTE: WorkflowRoute = {
-  id: "doc",
-  description: "등록된 문서를 근거로 계약서·기안서·공문·이메일·보고서 등 새 문서의 초안을 작성하고, 블록 단위로 사용자 피드백을 받아 수정한다.",
-  examples: ["거래처에 보낼 제안서 만들어줘", "이 내용을 공문으로 정리해줘"],
-  requiredInputs: ["문서 작성 목적과 내용", "필요한 참고 문서"],
-  matches: looksLikeAuthoring,
-};
-
-const DOC_NOUNS = ["계약서", "기안서", "기안", "품의", "공문", "보고서", "제안서", "이메일", "메일", "초안", "문서", "양식", "안내문", "공지"];
-const DOC_VERBS = ["작성", "써", "써줘", "써 줘", "만들", "만들어", "초안", "드래프트", "draft", "write"];
-
 export type RoutingContext = { currentWorkflow?: string; originalGoal?: string; recentMessages?: Array<{ role: "user" | "assistant"; content: string; runKind?: string }> };
 
 const ROUTING_INSTRUCTIONS = `사용자의 현재 요청을 실행할 등록된 기능을 고르라. 표현이 예시와 달라도 의미로 판단한다.
 일반적인 설명·방법·개념 질문과 제공된 텍스트만으로 가능한 답변은 chat으로 보낸다. 사내 규정·문서 내용·실제 업무 현황처럼 외부 근거가 필요한 질문은 rag으로 보낸다.
 문서나 연결 서비스가 존재한다는 이유만으로 rag을 선택하지 않는다. 어떤 근거가 필요한지로 판단한다.
-실제 문서나 파일 작성을 요청하면 해당 업무 기능으로 보낸다. 새 문서 초안은 doc, 엑셀 계산·비교·집계 및 그 결과 보고서 생성은 해당 엑셀 업무 기능이다.
+엑셀 계산·비교·집계와 결과 파일 생성은 해당 엑셀 업무 기능을 선택한다.
 요청 목적에 맞는 전용 기능이 있으면 더 포괄적인 일반 기능보다 우선한다.
 전용 기능이 없는 엑셀 업무를 실제로 수행하거나 기준을 함께 정하며 진행하려면 excel_work를 선택한다. 재사용 workflow의 저장·예약·배포 기능이 있다고 가정하지 않는다. 업무 아이디어나 절차만 논의하는 요청은 chat이다.
 필수 입력이 아직 없어도 의도가 분명하면 해당 기능을 선택한다. 입력 확인은 실행기가 담당한다.
@@ -56,13 +45,7 @@ const ROUTING_MESSAGES: DecisionMessages = {
   timeout: "업무 선택이 취소되었거나 제한 시간을 초과했습니다.",
 };
 
-/** True when the message mentions both a document noun and an authoring verb. */
-export function looksLikeAuthoring(message: string): boolean {
-  const text = message.normalize("NFC").toLowerCase();
-  return DOC_NOUNS.some((noun) => text.includes(noun)) && DOC_VERBS.some((verb) => text.includes(verb));
-}
-
-export async function routeMessage(decide: DecideChoice, message: string, signal: AbortSignal, routes: readonly WorkflowRoute[] = [CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE], context: RoutingContext = {}): Promise<Route> {
+export async function routeMessage(decide: DecideChoice, message: string, signal: AbortSignal, routes: readonly WorkflowRoute[] = [CHAT_ROUTE, RAG_ROUTE], context: RoutingContext = {}): Promise<Route> {
   const [fallback] = routes;
   if (!fallback) throw new Error("at least one workflow route is required");
   const explicit = message.trim().match(/^\$([a-zA-Z][a-zA-Z0-9_-]*)(?=\s|$)/)?.[1];

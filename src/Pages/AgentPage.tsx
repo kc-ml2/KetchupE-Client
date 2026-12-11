@@ -26,15 +26,8 @@ import {
 } from "@Contexts/ThreadsContext";
 import { WORKSPACE_ID } from "@Contexts/ThreadsProvider";
 import { useAgentRun, phaseLabel } from "@Features/Agent/hooks/useAgentRun";
-import {
-  useCanvasRun,
-  canvasPhaseLabel,
-} from "@Features/Agent/hooks/useCanvasRun";
 import { useMemories } from "@Features/Agent/hooks/useMemories";
 import AgentMessages from "@Features/Agent/components/AgentMessages";
-import CanvasPanel from "@Features/Agent/components/CanvasPanel";
-import MissingTermsForm from "@Features/Agent/components/MissingTermsForm";
-import AnchorChoicePrompt from "@Features/Agent/components/AnchorChoicePrompt";
 import MemoryPanel from "@Features/Agent/components/MemoryPanel";
 // import { guideCopy } from "@config/guideCopy";
 
@@ -60,8 +53,6 @@ const AgentPage = (): React.JSX.Element => {
     attach: attachAgent,
     resume,
   } = useAgentRun(api, selectedId, () => void reload());
-  const canvasRun = useCanvasRun(api, selectedId, () => void reload());
-  const canvas = canvasRun.view;
   const memoriesState = useMemories(api, WORKSPACE_ID);
   const [tab, setTab] = useState<AppTab>("home");
   const [input, setInput] = useState("");
@@ -88,16 +79,6 @@ const AgentPage = (): React.JSX.Element => {
   const [switching, setSwitching] = useState(false);
 
   useEffect(() => { setChangingWorkflow(false); setCorrection(""); }, [selectedId]);
-  const awaitingContractRequest =
-    location.state?.workflow === "doc" &&
-    !view.runId &&
-    !canvas.runId &&
-    messages.length === 0;
-
-  useEffect(() => {
-    if (awaitingContractRequest) inputRef.current?.focus();
-  }, [awaitingContractRequest, location.key]);
-
   useEffect(() => {
     void api?.getWorkspace().then((workspace) => {
       setMemoryEnabled(workspace.memoryEnabled);
@@ -117,7 +98,6 @@ const AgentPage = (): React.JSX.Element => {
     view.phase,
     view.action,
     starting,
-    canvas.phase,
   ]);
 
   const conversational = view.action?.type === "business_tool" && view.action.conversational === true && view.waitingQuestion !== null;
@@ -134,8 +114,7 @@ const AgentPage = (): React.JSX.Element => {
     );
   }
 
-  const canvasActive = Boolean(canvas.runId);
-  const busy = starting || stopping || switching || view.isRunning || canvas.isBusy;
+  const busy = starting || stopping || switching || view.isRunning;
   const attachFiles = async () => {
     if (view.action?.type !== "business_tool") return;
     try {
@@ -154,20 +133,10 @@ const AgentPage = (): React.JSX.Element => {
     await resume(text, files);
   };
   const agentPending = view.isRunning || view.waitingQuestion !== null;
-  const canvasPending = canvas.isBusy || canvas.interrupt !== null;
-  const activeRunId = agentPending
-    ? view.runId
-    : canvasPending
-      ? canvas.runId
-      : null;
+  const activeRunId = agentPending ? view.runId : null;
 
   const stopWorkflow = async () => {
     if (stopping) return;
-    if (awaitingContractRequest && !starting) {
-      setInput("");
-      navigate(location.pathname, { replace: true, state: null });
-      return;
-    }
     if (!activeRunId) return;
     setStopping(true);
     setStartError(null);
@@ -195,17 +164,13 @@ const AgentPage = (): React.JSX.Element => {
   };
 
   const continueWorkflow = () => {
-    if (
-      (view.action?.type === "business_tool" && !conversational) ||
-      canvas.interrupt?.type === "awaiting_anchor_choice"
-    ) {
+    if (view.action?.type === "business_tool" && !conversational) {
       promptRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       });
       promptRef.current?.focus({ preventScroll: true });
     } else {
-      if (canvas.interrupt?.type === "awaiting_edit") canvasRun.reopen();
       inputRef.current?.focus();
     }
   };
@@ -225,11 +190,6 @@ const AgentPage = (): React.JSX.Element => {
     event.preventDefault();
     const text = input.trim();
     if ((!text && !(conversational && attachments.length)) || busy) return;
-    if (canvasActive && canvas.interrupt) {
-      setInput("");
-      await canvasRun.sendMessage(text);
-      return;
-    }
     if (view.waitingQuestion !== null) {
       setInput("");
       if (conversational) await reply(text);
@@ -241,11 +201,7 @@ const AgentPage = (): React.JSX.Element => {
       await startRequest(text, "excel_work", selectedId, revisionTarget);
       return;
     }
-    await startRequest(
-      text,
-      awaitingContractRequest ? "doc" : "auto",
-      selectedId,
-    );
+    await startRequest(text, "auto", selectedId);
   };
 
   /** mode "auto" lets registered workflow descriptions pick the route; any other mode is a workflow ID. */
@@ -261,10 +217,7 @@ const AgentPage = (): React.JSX.Element => {
       let target = threadId;
       if (!target) {
         target = (await createThread())?.id ?? null;
-        if (target)
-          navigate(`/agent/${target}`, {
-            state: awaitingContractRequest ? { workflow: "doc" } : null,
-          });
+        if (target) navigate(`/agent/${target}`);
       }
       if (!target) return;
       const started = await api.startRun({
@@ -274,10 +227,7 @@ const AgentPage = (): React.JSX.Element => {
         mode,
         baseArtifactId,
       });
-      if (started.kind === "canvas") canvasRun.attach(started.runId);
-      else attachAgent(started.runId, started.action, started.status);
-      // The contract prompt belongs to the pre-request state; once the draft run starts it must not come back.
-      if (mode === "doc") navigate(`/agent/${target}`, { state: null, replace: true });
+      attachAgent(started.runId, started.action, started.status);
       void reload(target);
     } catch (cause) {
       setStartError(cause instanceof Error ? cause.message : String(cause));
@@ -287,18 +237,6 @@ const AgentPage = (): React.JSX.Element => {
   };
 
   const placeholder = (() => {
-    if (awaitingContractRequest)
-      return "계약서 종류와 주요 조건을 입력해 주세요";
-    if (canvas.interrupt?.type === "awaiting_anchor_choice")
-      return "위에서 고르거나 채팅으로 말씀해 주세요 (예: 추천대로 진행해, 2번도 참고해)";
-    if (canvas.actionContexts.length > 1)
-      return `선택한 ${canvas.actionContexts.length}개 블록에 적용할 내용을 입력하세요`;
-    if (canvas.actionContexts[0]?.op === "edit")
-      return "선택한 블록을 어떻게 수정할지 입력하세요";
-    if (canvas.actionContexts[0]?.op === "add")
-      return "선택한 블록 아래에 추가할 내용을 입력하세요";
-    if (canvas.interrupt?.type === "awaiting_edit")
-      return "고칠 내용이나 궁금한 점을 입력하세요 (예: 제3조 대금을 분할 지급으로 바꿔줘)";
     if (conversational && view.action?.type === "business_tool" && !view.action.input.files.source?.length)
       return "원하는 작업을 적고 📎로 엑셀 파일을 첨부하세요";
     if (conversational)
@@ -307,9 +245,9 @@ const AgentPage = (): React.JSX.Element => {
       return "수정할 내용이나 질문을 입력하세요 (위 카드에 입력해도 같습니다)";
     if (view.waitingQuestion !== null)
       return "에이전트의 질문에 답해 주세요...";
-    return "무엇을 도와드릴까요? 예: 계약서 초안 작성, 일일자금일보 작성";
+    return "무엇을 도와드릴까요? 예: 사내 문서 검색, 일일자금일보 작성";
   })();
-  const errorText = startError ?? historyError ?? view.error ?? canvas.error ?? null;
+  const errorText = startError ?? historyError ?? view.error ?? null;
   const responsePersisted = Boolean(
     !view.isRunning &&
     view.runId &&
@@ -322,25 +260,17 @@ const AgentPage = (): React.JSX.Element => {
     ),
   );
   const streamingText = responsePersisted ? "" : view.streamingText;
-  const workflowBusy = stopping || starting || view.isRunning || canvas.isBusy;
+  const workflowBusy = stopping || starting || view.isRunning;
   const workflowStatus = (() => {
     if (stopping) return "작업을 중단하는 중...";
     if (starting) return "요청을 준비하는 중...";
     if (view.isRunning) return phaseLabel(view.phase) || "작업 중...";
-    if (canvas.isBusy)
-      return canvasPhaseLabel(canvas.phase) || "문서를 처리하는 중...";
     if (view.action) return `${view.action.title} · 입력 대기`;
-    if (canvas.interrupt?.type === "awaiting_anchor_choice")
-      return "계약서 작성 · 참고 문서 선택 대기";
-    if (canvas.interrupt?.type === "awaiting_edit")
-      return "문서 작성 · 초안 검토 및 수정 대기";
     if (view.waitingQuestion !== null)
       return "답변 대기 · 아래에 답변을 입력해 주세요";
-    if (awaitingContractRequest) return "계약서 작성 · 요청 입력 대기";
     return "진행 중인 업무가 없습니다";
   })();
-  const canContinue =
-    !busy && (awaitingContractRequest || agentPending || canvasPending);
+  const canContinue = !busy && agentPending;
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden font-['Inter',sans-serif]">
@@ -376,12 +306,6 @@ const AgentPage = (): React.JSX.Element => {
                     disabled={busy}
                     onStart={(workflow) => {
                       setTab("home");
-                      if (workflow.mode === "doc") {
-                        setInput("");
-                        setStartError(null);
-                        navigate("/agent", { state: { workflow: "doc" } });
-                        return;
-                      }
                       void startRequest(workflow.label, workflow.mode, null);
                     }}
                   />
@@ -435,11 +359,6 @@ const AgentPage = (): React.JSX.Element => {
             <div className="flex-1 overflow-y-auto px-6 md:px-8 py-4">
               <div className="mx-auto w-full max-w-3xl">
                 <AgentMessages
-                  initialPrompt={
-                    awaitingContractRequest
-                      ? "어떤 계약서 작성을 도와드릴까요?"
-                      : undefined
-                  }
                   messages={messages}
                   streamingText={streamingText}
                   streamingRunId={view.runId}
@@ -470,27 +389,6 @@ const AgentPage = (): React.JSX.Element => {
                     />
                   </div>
                 )}
-                {canvas.interrupt?.type === "awaiting_anchor_choice" && (
-                  <div ref={promptRef} tabIndex={-1} aria-label="참고 문서 선택">
-                    <AnchorChoicePrompt
-                      candidates={canvas.interrupt.candidates}
-                      recommendedIds={canvas.interrupt.recommended}
-                      selectedIds={canvas.selectedAnchorIds}
-                      disabled={canvas.isBusy}
-                      onToggle={canvasRun.toggleAnchor}
-                      onSubmit={(action) =>
-                        void canvasRun.submitAnchorChoice(action)
-                      }
-                    />
-                  </div>
-                )}
-                {canvas.canvas && canvasRun.showMissingTermsForm && (
-                  <MissingTermsForm
-                    terms={canvas.canvas.missing_terms}
-                    disabled={canvas.isBusy}
-                    onSubmit={canvasRun.submitMissingTerms}
-                  />
-                )}
                 <div ref={bottomRef} />
               </div>
             </div>
@@ -499,41 +397,6 @@ const AgentPage = (): React.JSX.Element => {
               <div className="mx-auto w-full max-w-3xl">
                 {errorText && (
                   <div className="mb-2 text-xs text-[#DC2626]">{errorText}</div>
-                )}
-                {canvas.actionContexts.length > 0 && (
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    {canvas.actionContexts.map((context) => (
-                      <span
-                        key={
-                          context.op === "edit"
-                            ? `edit:${context.block_id}`
-                            : `add:${context.after_block_id}`
-                        }
-                        className="inline-flex items-center gap-2 rounded-full border border-[#0066FF] bg-[#EFF6FF] px-3 py-1 text-xs font-medium text-[#0066FF] dark:bg-[#0B1B33]"
-                      >
-                        {context.label}{" "}
-                        {context.op === "edit" ? "수정" : "아래 추가"}
-                        <button
-                          type="button"
-                          onClick={() => canvasRun.removeContext(context)}
-                          className="rounded-full hover:bg-[#0066FF] hover:text-white w-4 h-4 leading-none"
-                          title="선택 해제"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {canvas.canvas && canvas.hidden && (
-                  <button
-                    type="button"
-                    onClick={canvasRun.reopen}
-                    className="inline-flex items-center gap-1 mb-2 rounded border border-[#D4D4D8] dark:border-[#52525B] p-2 bg-white dark:bg-[#18181B] text-sm text-black dark:text-white"
-                  >
-                    <LuFileText aria-hidden />
-                    {canvas.canvas.title || "문서"} 다시 열기
-                  </button>
                 )}
                 {resultsAvailable && resultsHidden && (
                   <button
@@ -561,7 +424,7 @@ const AgentPage = (): React.JSX.Element => {
                     {workflowStatus}
                   </span>
                   {activeRunId && !starting && (
-                    <button type="button" disabled={stopping || switching || view.phase === "routing" || canvas.phase === "routing"} onClick={() => setChangingWorkflow((value) => !value)}
+                    <button type="button" disabled={stopping || switching || view.phase === "routing"} onClick={() => setChangingWorkflow((value) => !value)}
                       aria-expanded={changingWorkflow} aria-controls="workflow-correction" className="rounded px-3 py-1 text-[#0066FF] disabled:opacity-40">
                       작업 변경
                     </button>
@@ -575,7 +438,7 @@ const AgentPage = (): React.JSX.Element => {
                       이어가기
                     </button>
                   )}
-                  {(activeRunId || awaitingContractRequest || starting) && (
+                  {(activeRunId || starting) && (
                     <button
                       type="button"
                       disabled={stopping || (!activeRunId && starting)}
@@ -670,32 +533,6 @@ const AgentPage = (): React.JSX.Element => {
               onClose={() => setResultsHidden(true)}
               onAvailableChange={setResultsAvailable}
               onRevisionTargetChange={setRevisionTarget}
-            />
-          )}
-          {canvas.canvas && !canvas.hidden && (
-            <CanvasPanel
-              canvas={canvas.canvas}
-              changedBlockIds={canvas.changedBlockIds}
-              canUndo={
-                canvas.interrupt?.type === "awaiting_edit" &&
-                canvas.interrupt.can_undo
-              }
-              canRedo={
-                canvas.interrupt?.type === "awaiting_edit" &&
-                canvas.interrupt.can_redo
-              }
-              onClose={canvasRun.close}
-              activeActionContexts={canvas.actionContexts}
-              onEditBlock={canvasRun.startEditBlock}
-              onAddBlockAfter={canvasRun.startAddBlockAfter}
-              onDeleteBlock={canvasRun.deleteBlock}
-              onUpdateBlockContent={canvasRun.updateBlockContent}
-              onChangeVersion={canvasRun.changeVersion}
-              onFinalize={canvasRun.finalize}
-              onOpenSource={(documentId) =>
-                canvas.canvas &&
-                void api.openCanvasSource(canvas.canvas.canvas_id, documentId)
-              }
             />
           )}
         </div>

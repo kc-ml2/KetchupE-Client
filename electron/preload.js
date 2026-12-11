@@ -39,11 +39,6 @@ function agentAPI() {
   confirmMemory: (id) => invoke('agent:confirmMemory', id),
   deleteMemory: (id) => invoke('agent:deleteMemory', id),
 
-  startCanvas: (input) => invoke('canvas:start', input),
-  canvasEdit: (runId, op, displayText) => invoke('canvas:edit', runId, op, displayText),
-  canvasAnchorChoice: (runId, choice) => invoke('canvas:anchorChoice', runId, choice),
-  loadCanvas: (runId) => invoke('canvas:load', runId),
-  openCanvasSource: (canvasId, documentId) => invoke('canvas:openSource', canvasId, documentId),
 };
 }
 

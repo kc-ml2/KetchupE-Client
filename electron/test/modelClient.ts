@@ -5,7 +5,7 @@ export type FixtureScript = {
   decide: PolicyDecision[] | ((state: PolicyState) => PolicyDecision);
   answer?: string | ((input: AnswerInput) => string);
   verify?: VerificationResult | ((input: VerifyInput) => VerificationResult);
-  /** Text completions for canvas prompts, in call order or by prompt. */
+  /** Text completions for structured prompts, in call order or by prompt. */
   complete?: string[] | ((prompt: string) => string);
   onCall?: (info: ModelCallInfo) => void;
 };
@@ -33,7 +33,7 @@ export function createFixtureClient(script: FixtureScript): ModelClient {
       return typeof script.verify === "function" ? script.verify(input) : script.verify;
     },
     async complete(input) {
-      report("canvas");
+      report("answer");
       if (typeof script.complete === "function") return script.complete(input.prompt);
       const next = completions?.shift();
       if (next === undefined) throw new AgentError("MODEL_PROTOCOL", "fixture has no more completions");

@@ -99,31 +99,6 @@ CREATE TABLE IF NOT EXISTS business_artifacts (
   fingerprint TEXT NOT NULL,
   audit TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS canvases (
-  id TEXT PRIMARY KEY,
-  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-  canvas_type TEXT NOT NULL,
-  schema_version TEXT NOT NULL,
-  title TEXT,
-  instruction TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('drafting', 'editing', 'finalized')),
-  head_version_id TEXT,
-  refs TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS canvases_run ON canvases(run_id);
-CREATE TABLE IF NOT EXISTS canvas_versions (
-  id TEXT PRIMARY KEY,
-  canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
-  base_version_id TEXT,
-  op TEXT,
-  payload TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  seq INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS canvas_versions_canvas ON canvas_versions(canvas_id, seq);
 CREATE TABLE IF NOT EXISTS interaction_events (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,

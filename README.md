@@ -1,6 +1,6 @@
 # KetchupE v3.0
 
-An Electron desktop app that runs local document search, grounded answers, document drafting and Excel tasks in a single conversation. **Workflows manage a task's progress, input waits, resumption and completion; tools perform the actual work such as search, lookup and calculation.**
+An Electron desktop app that runs MARU document search, grounded answers and Excel tasks in a single conversation. **Workflows manage a task's progress, input waits, resumption and completion; tools perform the actual work such as search, lookup and calculation.**
 
 This document is the entry point to the current code (2026-11-09). v3.0 names the architecture and is separate from the release version in `package.json`.
 
@@ -10,11 +10,10 @@ This document is the entry point to the current code (2026-11-09). v3.0 names th
 | ------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | `chat` / same | Answers general questions and revises supplied text without retrieval | `ChatWorkflow` (answer / handoff) |
 | `rag` / `agent` | Answers with citations from local documents and connected MCP servers | `ChatWorkflow` (retrieval and tools) |
-| `doc` / `canvas`          | Reference search → draft → review and edit → finalize                                                       | `CanvasFlow`                       |
 | `daily_cash` / same       | Checks and reconciles sources, then produces the daily cash report XLSX and PNG                             | `BusinessFlow` + `dailyCashTool`   |
 | `excel_work` / same       | Experimental: analyzes one or more workbooks from a natural-language request and produces PDF, HTML or XLSX | `BusinessFlow` + `createExcelTool` |
 
-Clef-flash routes natural-language requests using each registered capability's description, examples, required inputs, and recent user/assistant messages with their workflow kinds. General questions use `chat`; requests needing document or service evidence use `rag`. Dedicated workflows take priority for execution, while Excel tasks without a dedicated workflow use the interactive `excel_work` executor. You can also select one explicitly with `$doc`, `$daily_cash` or `$excel_work`. The Work tab holds shortcuts to the main capabilities. **Contract drafting starts with the question "Which contract would you like help drafting?" and runs only after the user answers.**
+Clef-flash routes natural-language requests using each registered capability's description, examples, required inputs, and recent user/assistant messages with their workflow kinds. General questions use `chat`; requests needing document or service evidence use `rag`. Dedicated workflows take priority for execution, while Excel tasks without a dedicated workflow use the interactive `excel_work` executor. You can also select one explicitly with `$rag`, `$daily_cash` or `$excel_work`. The Work tab holds shortcuts to the main capabilities.
 
 Above the input box you can see running and waiting tasks, and continue, stop, or correct the selected task with **작업 변경**. Corrections keep the same request and history; the previous executor stops before a replacement starts. For the daily cash report, an input card in the conversation confirms source files and reference values, and asks any follow-up questions. Code performs the calculations, and only results that pass validation are delivered. See the [daily cash documentation](docs/BUSINESS_TOOLS.md#daily-cash) for detailed business rules and open items.
 
@@ -24,18 +23,16 @@ Above the input box you can see running and waiting tasks, and continue, stop, o
 React UI → typed preload IPC → request Harness (created by the account runtime)
                                ├─ chat → ChatWorkflow → generation model (OpenAI-compatible)
                                ├─ rag → ChatWorkflow → MARU / generation model
-                               ├─ doc → CanvasFlow → MARU / generation model
                                ├─ excel_work → BusinessFlow → LLM planner / QuickJS worker / PDF, HTML, XLSX
                                └─ business tool → BusinessFlow → business worker
 
 Product state and run history → local SQLite
 ```
 
-- **Evidence sources**: answers and draft references come only from the shared storages the authenticated account can read (MARU). Search is a literal keyword match over MARU-extracted text; there is no local folder index.
+- **Evidence sources**: answers come only from the shared storages the authenticated account can read (MARU). Search is a literal keyword match over MARU-extracted text; there is no local folder index.
 - **Runtime**: supplies account-scoped databases, model clients, tools, workers and shutdown.
 - **Harness**: owns the request before routing, invokes Clef, starts/resumes/cancels registered workflows and validates bounded handoffs. A request can switch at most twice without revisiting a workflow; source writes cannot be replayed by switching.
 - **ChatWorkflow**: validates `SEARCH / ASK / VERIFY / ANSWER / STOP / HANDOFF`, manages evidence and domain budgets, and yields workflow changes to the Harness. General chat skips retrieval but can request a handoff when the original route was wrong.
-- **Canvas**: keeps reference-template selection and document editing as separate state. Document versions are stored as full snapshots with undo/redo.
 - **BusinessFlow**: shared handling of input cards, direct session-only XLSX picks, pinned source hashes and tool versions, follow-up questions and checkpoints, worker execution, output validation and result storage. No folders are connected or scanned; picked files must be selected again after an app restart.
 - **Model service**: exposes fixed `generation` and `decision` roles. Generation uses an OpenAI-compatible server; decision uses Clef `/v1/systemone`. Neither owns app state, the database or business calculations.
 
@@ -63,7 +60,7 @@ npm run smoke:models
 npm run probe:maru
 ```
 
-`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing and reference choices use `/v1/systemone`; answers, policy, verification, Canvas and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
+`services.config.yaml` fixes `generation.model: loki` and `decision.model: clef-flash`. Clef routing uses `/v1/systemone`; answers, policy, verification and Excel planning use the OpenAI-compatible generation role. Each model role has independent required `baseUrl` and `apiKey` settings. The MARU MCP URL is used exactly as configured, without OpenAI `/v1` normalization. Unknown configuration keys fail validation, and failed model requests never switch models. YAML is bundled into Electron main: restart development or rebuild the release after editing it.
 
 MARU currently supports storage browsing and search with cited content, plus document text reading and download. Follow the [integration guide for external teams](docs/WORKFLOW_INTEGRATION_GUIDE.md) to connect a new MCP server.
 
@@ -74,7 +71,6 @@ MARU currently supports storage browsing and search with cited content, plus doc
 | Workflow routing and registration          | [router.ts](electron/agent/router.ts), [workflows.ts](electron/agent/workflows.ts), [runtime.ts](electron/agent/runtime.ts)                                   |
 | RAG decisions, execution and evidence      | [policy.ts](electron/agent/policy.ts), [chatWorkflow.ts](electron/agent/chatWorkflow.ts), [tools.ts](electron/agent/tools.ts)                                           |
 | MCP connections and the MARU adapter     | [mcp.ts](electron/agent/mcp.ts), [maru.ts](electron/agent/maru.ts)                                                                                             |
-| Document drafting and editing              | [canvas/flow.ts](electron/agent/canvas/flow.ts)                                                                                                               |
 | Adding an Excel business task              | [business/contracts.ts](electron/business/contracts.ts), [business/registry.ts](electron/business/registry.ts), [business/flow.ts](electron/business/flow.ts) |
 | Natural-language Excel work (`excel_work`) | [excel/](electron/excel/), [excel.worker.ts](electron/workers/excel.worker.ts)                                                                                |
 | Shared-storage search and source files     | [maru.ts](electron/agent/maru.ts), [work/](electron/work/), [workers/](electron/workers/)                                                                     |

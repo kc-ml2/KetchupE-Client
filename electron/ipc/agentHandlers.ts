@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { ipcMain, shell } from "electron";
 import type { InteractionKind, MemoryInput, StartRunInput } from "../../src/app-types/Agent.types.ts";
-import type { AnchorChoiceResumeContent, CanvasEditOp, StartCanvasInput } from "../../src/app-types/CanvasEdit.types.ts";
 import type { AgentRuntime } from "../agent/runtime.ts";
 import { businessInputSchema } from "../business/contracts.ts";
 import { addMemory, confirmMemory, deleteMemory, listMemories, setMemoryPinned, updateMemory } from "../agent/memory.ts";
@@ -25,28 +24,6 @@ export function registerAgentHandlers(runtime: AgentRuntime, handle: typeof ipcM
   handle("agent:openRun", (_event, threadId: string) => {
     const run = findOpenRun(db, threadId);
     return run ? { runId: run.id, status: run.status, kind: run.kind, action: getRunAction(db, run.id) } : null;
-  });
-
-  handle("canvas:start", (_event, input: StartCanvasInput) => {
-    return runtime.harness.start({ workspaceId: input.workspaceId, threadId: input.threadId, text: input.instruction, mode: "doc", canvas: { canvasType: input.canvasType, anchorOnly: input.anchorOnly } });
-  });
-  handle("canvas:edit", (_event, runId: string, op: CanvasEditOp, displayText?: string) => {
-    runtime.harness.assertAvailable(runId);
-    runtime.canvas.applyEdit(runId, op, displayText);
-  });
-  handle("canvas:anchorChoice", (_event, runId: string, choice: AnchorChoiceResumeContent) => {
-    runtime.harness.assertAvailable(runId);
-    runtime.canvas.resumeAnchorChoice(runId, choice);
-  });
-  // The person picks contract files to reference while the draft waits for its reference choice.
-  handle("canvas:load", (_event, runId: string) => runtime.canvas.view(runId));
-  handle("canvas:openSource", async (_event, canvasId: string, documentId: string) => {
-    const source = runtime.canvas.sourcePath(canvasId, documentId);
-    if (!source) throw new Error("source not found");
-    const path = await runtime.sourcePath(source);
-    assertActive();
-    const error = await shell.openPath(path);
-    if (error) throw new Error(error);
   });
 
   handle("agent:startRun", (_event, input: StartRunInput) => runtime.startMessage(input));

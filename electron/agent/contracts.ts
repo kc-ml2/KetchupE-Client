@@ -220,8 +220,7 @@ export type TraceEventType =
   | "run.waiting_user"
   | "run.completed"
   | "run.failed"
-  | "interaction.recorded"
-  | "canvas.updated";
+  | "interaction.recorded";
 
 export type TraceEvent = {
   runId: string;

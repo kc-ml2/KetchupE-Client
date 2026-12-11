@@ -35,7 +35,7 @@ Use one AbortController per run, increasing event sequence numbers, duplicate-re
 
 ### Chat while a workflow waits
 
-A workflow that pauses for the person (`run.waiting_user`) should also accept chat through `resume(runId, text)`, so every waiting state goes through `Harness.resume`. The pattern, shared by daily_cash (`electron/business/agentTurn.ts`) and document drafting (`electron/agent/canvas/turn.ts`):
+A workflow that pauses for the person (`run.waiting_user`) should also accept chat through `resume(runId, text)`, so every waiting state goes through `Harness.resume`. The pattern used by fixed-input business tools (`electron/business/agentTurn.ts`):
 
 - One message is one model turn that returns one JSON decision, read with `parseModelJson` (`electron/agent/modelJson.ts`) and a zod schema. The model only proposes; the workflow validates and applies, and a failed or unclear turn keeps the waiting state and the person's input.
 - Always offer `reply` (answer from the waiting state's own evidence, never invent), the workflow's own changes, `cancel`, and `switch` (points at **작업 변경**; the turn never switches by itself).

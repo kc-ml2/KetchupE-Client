@@ -18,7 +18,7 @@ const config = {
   generation: { model: "loki", baseUrl: "https://account.example/gateway", apiKey: "account-key" },
   decision: { model: "clef-flash", baseUrl: "https://account.example/gateway", apiKey: "account-key" },
 };
-const usage = (promptTokens: number): ModelCallInfo => ({ purpose: "canvas", modelAlias: "loki", latencyMs: 1, promptTokens, completionTokens: 2, finishReason: "stop" });
+const usage = (promptTokens: number): ModelCallInfo => ({ purpose: "answer", modelAlias: "loki", latencyMs: 1, promptTokens, completionTokens: 2, finishReason: "stop" });
 
 function transport(complete: (options: { onCall?: (info: ModelCallInfo) => void }) => Promise<string> = async () => "done") {
   const client = {
@@ -35,7 +35,7 @@ describe("fixed model service", () => {
     const live = transport();
     const service = createModelService(config);
     const signal = new AbortController().signal;
-    await service.generation({ prompt: "draft", purpose: "canvas" }, { signal });
+    await service.generation({ prompt: "draft", purpose: "answer" }, { signal });
     await service.generation({ prompt: "plan", purpose: "excel" }, { signal });
     expect(live.complete).toHaveBeenCalledTimes(2);
     for (const [options] of vi.mocked(createOpenAiCompatibleClient).mock.calls) {

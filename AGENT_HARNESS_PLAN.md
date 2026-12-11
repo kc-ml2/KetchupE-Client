@@ -89,7 +89,6 @@ React ─ IPC ─ Harness.start(text)
                 ├─ explicit $workflow / mode → 바로 선택
                 └─ Clef /v1/systemone choice 라우팅 → workflow 하나 선택
                        ├─ chat / rag  → ChatWorkflow 정책 루프 (SEARCH/ASK/VERIFY/ANSWER/STOP/HANDOFF)
-                       ├─ doc         → CanvasFlow
                        ├─ daily_cash  → BusinessFlow + dailyCashTool (결정론, ask 카드 연쇄)
                        └─ excel_work  → BusinessFlow + excelTool (inspect/execute/inspect_result/finish/ask 플래너 루프)
 ```
@@ -105,7 +104,7 @@ React ─ IPC ─ Harness.start(text)
 | 사람 상호작용 | `BusinessFlow.ask()`가 `BusinessAction{question, fields: BusinessField[]}`를 저장하고 `ask_user` 이벤트를 보냄. ChatWorkflow `ASK`는 텍스트 질문 | `electron/business/flow.ts`, `chatWorkflow.ts` |
 | 대기 중 입력 | `resume(text)`는 취소 정규식 외에는 **항상 답변으로 처리**. 편집형(엑셀)은 대기 텍스트 필드나 `revision`에 붙이고, daily_cash는 "확인되지 않은 대화 내용을 계산 입력으로 사용하지 않습니다"로 다시 묻는다 | `flow.ts` `resume()` |
 | 상태 | SQLite `runs`, `messages`, `trace`, `run_actions`, `business_jobs`(checkpoint 1MB 한도) | `store.ts`, `trace.ts`, `flow.ts` |
-| UI 이벤트 | `workflow_changed, status, text_delta, ask_user, citation, completed, failed, canvas` 8종 | `src/app-types/Agent.types.ts` |
+| UI 이벤트 | `workflow_changed, status, text_delta, ask_user, citation, completed, failed` 7종 | `src/app-types/Agent.types.ts` |
 | 검증 | daily_cash `checks` 전부 통과해야 완료, 출력 파일 형식·크기 검증, 원천 파일 fingerprint, 결과 해시 재현 검사 | `flow.ts`, `excel/tool.ts` |
 
 진행 중인 변경: 다른 작업에서 엑셀 작업 입력을 대화형으로 바꾸는 중이다(`BusinessAction.conversational`, 채팅 첨부 파일, `startRun/resumeRun` IPC 파일 전달, `BusinessFlow.resume`, 질문 말풍선과 칩). 아래 계획은 그 변경을 전제로 한다.
@@ -167,8 +166,8 @@ Harness (요청 소유, 유지) │ start / resume / cancel / switch   ·   Inpu
                                                            request_approval
                              │
          ┌──────────┬────────┴─────┬──────────────┬──────────────┬─────────────┐
-     search_docs  inspect_workbook  run_excel_    run_daily_cash  draft_document  export_report …
-     (Tomato/MARU) (workbook worker) analysis       (BusinessFlow   (CanvasFlow)
+     search_docs  inspect_workbook  run_excel_    run_daily_cash  export_report …
+     (Tomato/MARU) (workbook worker) analysis       (BusinessFlow
                                     (QuickJS)       dailyCashTool)
 ```
 
@@ -279,7 +278,7 @@ daily_cash의 `movements`, `cashRows`, `accountRows` 표를 말로 고친다.
 - **바꾸는 곳**
   - `electron/agent/toolRegistry.ts`: `effect: "read" | "compute" | "artifact" | "source_write" | "external"`, `needsApproval?(args)`, `deny` 규칙 추가. 지금의 "읽기 전용만 등록" 제약을 "`read`·`compute`·`artifact`는 앱 내장만, `source_write`는 앱 내장 + 승인 필수, `external`은 금지"로 바꾼다.
   - 신규 `electron/agent/loop/permission.ts`: 판단 순서(금지 → 등급 → 인자별 → 사용자)와 run 범위 승인 저장.
-  - 신규 `electron/agent/loop/adapters.ts`: `search_docs`(ChatWorkflow의 Tomato/MARU 검색), `run_daily_cash`·`run_excel_analysis`(BusinessFlow 도구), `draft_document`(CanvasFlow) 어댑터. `needs_input` → `ask_user` 변환.
+  - 신규 `electron/agent/loop/adapters.ts`: `search_docs`(ChatWorkflow의 Tomato/MARU 검색), `run_daily_cash`·`run_excel_analysis`(BusinessFlow 도구). `needs_input` → `ask_user` 변환.
 - **완료 기준:** 어댑터를 통해 기존 실행기를 부른 결과가 직접 실행과 동일하다(같은 입력 → 같은 artifact 해시). `source_write` 도구는 승인 없이 실행되지 않는다.
 
 ### 단계 4. 에이전트 루프 (L)

@@ -60,7 +60,7 @@ describe("useAgentRun", () => {
     expect(result.current.view.action).toBeNull();
   });
 
-  it("restores an ASK-waiting agent run but ignores canvas runs", async () => {
+  it("restores an ASK-waiting agent run", async () => {
     const { api } = fakeApi();
     (api.openRun as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ runId: "run-2", status: "waiting_user", kind: "agent" });
     const { result } = renderHook(() => useAgentRun(api, "thread-2", () => undefined));
@@ -68,12 +68,6 @@ describe("useAgentRun", () => {
       await Promise.resolve();
     });
     expect(result.current.view).toMatchObject({ runId: "run-2", waitingQuestion: "" });
-    (api.openRun as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ runId: "run-3", status: "waiting_user", kind: "canvas" });
-    const other = renderHook(() => useAgentRun(api, "thread-3", () => undefined));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(other.result.current.view.runId).toBeNull();
   });
 
   it("reattaches to a running agent after navigating to its thread", async () => {
@@ -133,18 +127,18 @@ it("shows a friendly model failure while preserving actionable authentication me
 });
 
 
-it("moves between text and canvas ownership without mixing old text or resetting event order", () => {
+it("moves between workflows without mixing old text or resetting event order", () => {
   const { api, emit } = fakeApi();
   const { result } = renderHook(() => useAgentRun(api, "thread", () => undefined));
   act(() => result.current.attach("run"));
   emit({ runId: "run", seq: 1, type: "text_delta", payload: { text: "old draft" } });
-  emit({ runId: "run", seq: 2, type: "workflow_changed", payload: { threadId: "thread", kind: "canvas" } });
-  expect(result.current.view).toMatchObject({ runId: null, streamingText: "", isRunning: false });
-  emit({ runId: "run", seq: 3, type: "ask_user", payload: { interrupt: { type: "awaiting_edit" } } });
-  expect(result.current.view.waitingQuestion).toBeNull();
-  emit({ runId: "run", seq: 4, type: "workflow_changed", payload: { threadId: "thread", kind: "excel_work" } });
+  emit({ runId: "run", seq: 2, type: "workflow_changed", payload: { threadId: "thread", kind: "excel_work" } });
+  expect(result.current.view).toMatchObject({ runId: "run", streamingText: "", isRunning: true });
+  emit({ runId: "run", seq: 3, type: "ask_user", payload: { question: "파일을 선택하세요" } });
+  expect(result.current.view.waitingQuestion).toBe("파일을 선택하세요");
+  emit({ runId: "run", seq: 4, type: "workflow_changed", payload: { threadId: "thread", kind: "daily_cash" } });
   emit({ runId: "run", seq: 3, type: "failed", payload: { message: "stale" } });
   expect(result.current.view).toMatchObject({ runId: "run", streamingText: "", isRunning: true, error: null });
-  emit({ runId: "other", seq: 5, type: "workflow_changed", payload: { threadId: "other-thread", kind: "canvas" } });
+  emit({ runId: "other", seq: 5, type: "workflow_changed", payload: { threadId: "other-thread", kind: "excel_work" } });
   expect(result.current.view.runId).toBe("run");
 });

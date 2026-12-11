@@ -188,7 +188,7 @@ function ArtifactPreview({ api, item }: { api: KetchupEAgentAPI; item: BusinessA
   </>;
 }
 
-// Results live in a right-hand side panel (like the contract canvas) so they never cover the chat.
+// Results live in a right-hand side panel so they never cover the chat.
 // The component stays mounted while hidden so it keeps tracking results; the page shows a reopen button instead.
 // Revisions are requested from the chat input. Picking an older Excel version here makes the next chat request revise that version.
 export function BusinessArtifacts({ api, threadId, running, hidden = false, onClose, onAvailableChange, onRevisionTargetChange }: { api: KetchupEAgentAPI; threadId: string; running: boolean; hidden?: boolean; onClose?: () => void; onAvailableChange?: (available: boolean) => void; onRevisionTargetChange?: (artifactId: string | null) => void }) {

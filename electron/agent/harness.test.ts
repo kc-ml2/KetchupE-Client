@@ -109,10 +109,10 @@ describe("request Harness", () => {
   it("drains an active executor before user correction, clears stale input and keeps monotonic events", async () => {
     let finish!: () => void; let drain!: () => void;
     const events: AgentStreamEvent[] = [];
-    const old = workflow("doc", "canvas", () => new Promise<void>((resolve) => { finish = resolve; }));
+    const old = workflow("other", "other", () => new Promise<void>((resolve) => { finish = resolve; }));
     const next = workflow("excel_work");
     old.cancel = vi.fn(async (id) => { setRunStatus(db, id, "cancelled"); await new Promise<void>((resolve) => { drain = resolve; }); finish(); });
-    const agent = harness([old, next], { emit: (event) => events.push(event), route: async (_text, _routes, _signal, context) => context.currentWorkflow ? "excel_work" : "doc" });
+    const agent = harness([old, next], { emit: (event) => events.push(event), route: async (_text, _routes, _signal, context) => context.currentWorkflow ? "excel_work" : "other" });
     const request = input(); const { runId } = agent.start(request); await tick();
     agent.forward({ runId, seq: 99, type: "text_delta", payload: { text: "old" } });
     await agent.switchWorkflow(runId, "엑셀 집계가 필요해");
@@ -126,10 +126,10 @@ describe("request Harness", () => {
 
   it("cancels during a handoff without starting the replacement", async () => {
     let release!: () => void;
-    const old = workflow("chat"), next = workflow("doc", "canvas");
+    const old = workflow("chat"), next = workflow("other", "other");
     old.cancel = vi.fn(async (id) => { setRunStatus(db, id, "cancelled"); await new Promise<void>((resolve) => { release = resolve; }); });
     const agent = harness([old, next]); const { runId } = agent.start(input()); await agent.drain(runId);
-    await agent.switchWorkflow(runId, "문서로 작성", "doc");
+    await agent.switchWorkflow(runId, "다른 작업으로 변경", "other");
     const cancelling = agent.cancel(runId); release(); await cancelling; await agent.drain(runId);
     expect(next.start).not.toHaveBeenCalled(); expect(getRun(db, runId).status).toBe("cancelled");
   });

@@ -1,4 +1,4 @@
-// The decision role: Clef `/v1/systemone` typed choice over named criteria. Routing and reference selection share this one client,
+// The decision role: Clef `/v1/systemone` typed choice over named criteria for workflow routing,
 // so a decision is always validated the same way (the choice and every probability must name a registered criterion).
 import { z } from "zod";
 import { AgentError } from "./contracts.ts";
