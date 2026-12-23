@@ -3,8 +3,7 @@ import type { AgentStreamEvent, StartRunInput, StartRunResult } from "../../src/
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
 import { AgentError } from "./contracts.ts";
 import { selectRoutingContext } from "./context.ts";
-import { routeMessage, type RoutingContext, type WorkflowRoute } from "./router.ts";
-import type { ModelSettings } from "./settings.ts";
+import { CHAT_ROUTE, type RoutingContext, type WorkflowRoute } from "./router.ts";
 import { appendMessage, createRun, findOpenRun, getRun, getRunAction, getThread, setRunStatus } from "./store.ts";
 import { readTrace, TraceWriter } from "./trace.ts";
 import { WorkflowHandoff, type AgentWorkflow, type WorkflowStartInput } from "./workflows.ts";
@@ -15,11 +14,11 @@ type Router = (text: string, routes: readonly WorkflowRoute[], signal: AbortSign
 export type HarnessOptions = {
   db: DatabaseSync;
   workflows: readonly AgentWorkflow[];
-  routingSettings: () => ModelSettings;
   authorizeThread?: (threadId: string, signal: AbortSignal) => Promise<void>;
   emit?: (event: AgentStreamEvent) => void;
   onSettled?: (runId: string) => void;
   route?: Router;
+  routingModelAlias?: string;
 };
 
 /** Owns the entire request, from routing to bounded handoffs; Runtime only supplies dependencies. */
@@ -106,6 +105,7 @@ export class Harness {
     if (!["running", "waiting_user"].includes(run.status) || run.kind === "routing") throw new AgentError("INTERNAL", "실행 중이거나 입력을 기다리는 작업만 변경할 수 있습니다.");
     if (readTrace(this.options.db, runId).some((event) => event.type === "workflow.effect_started")) throw new AgentError("INTERNAL", "원본 파일 갱신이 시작된 작업은 변경할 수 없습니다. 완료 후 새 요청으로 시작해 주세요.");
     const explicit = this.explicitMode({ text, mode });
+    if (!explicit && !this.options.route) throw new AgentError("TOOL_UNAVAILABLE", "변경할 작업을 직접 지정해 주세요.");
     if (explicit) this.checkHandoff(runId, explicit);
     if (this.selections(runId).length > MAX_HANDOFFS) throw new AgentError("BUDGET_EXCEEDED", "작업 전환 횟수를 초과했습니다. 새 요청으로 시작해 주세요.");
     if (!readTrace(this.options.db, runId).some((event) => event.type === "workflow.selected")) {
@@ -212,17 +212,18 @@ export class Harness {
   }
 
   private async choose(runId: string, text: string, signal: AbortSignal, correction?: Pick<RoutingContext, "currentWorkflow" | "originalGoal">): Promise<string> {
+    const { route, routingModelAlias: modelAlias } = this.options;
+    if (!route) return CHAT_ROUTE.id;
     const run = getRun(this.options.db, runId);
     const trace = new TraceWriter(this.options.db, runId);
     const startedAt = Date.now();
-    const modelAlias = this.options.routingSettings().modelAlias;
     const parentSeq = trace.record("model.started", "policy", { purpose: "routing", modelAlias });
     this.send(runId, "status", { phase: "routing" });
     let choice: string | undefined;
     let code: string | undefined;
     try {
       const context = { ...selectRoutingContext(this.options.db, run.threadId), ...correction };
-      choice = await (this.options.route ?? ((message, routes, requestSignal, routingContext) => routeMessage(this.options.routingSettings(), message, requestSignal, routes, routingContext)))(text, this.routes(), signal, context);
+      choice = await route(text, this.routes(), signal, context);
       signal.throwIfAborted();
       this.workflow(choice);
       return choice;

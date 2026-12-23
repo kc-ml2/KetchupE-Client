@@ -16,7 +16,7 @@ Only application-approved connections and tools are registered. Their descriptio
 
 The exact types are [AgentWorkflow](../electron/agent/workflows.ts), [WorkflowRoute](../electron/agent/router.ts), and [RunHandle](../electron/agent/runLifecycle.ts).
 
-1. Choose a unique route `id` and persisted `kind`. Provide a description, examples, and required inputs for Clef routing. Describe execution intent and scope, distinguishing it from general explanations (`chat`) and evidence lookups (`rag`). Missing inputs should not prevent routing. Excel tasks without a dedicated executor use `excel_work`; user-created reusable workflow registration is not yet supported.
+1. Choose a unique route `id` and persisted `kind`. Provide a description, examples, and required inputs for the workflow catalog. Describe execution intent and scope, distinguishing it from general explanations (`chat`) and evidence lookups (`rag`). Missing inputs should not prevent routing. Excel tasks without a dedicated executor use `excel_work`; user-created reusable workflow registration is not yet supported.
 2. Implement `start`, optional text `resume`, and `cancel`. Adopt `input.runId` with `startWorkflowRun` and return that same ID with a `done` promise. Collect missing inputs before executing. `cancel` must resolve only after in-flight work has drained; the Harness can then safely start a replacement.
 3. Persist domain messages, stage, and versioned resume payload. The Harness creates the initial run and user message. A waiting task must resume from the DB without a live Promise.
 4. Register the executor in runtime and wire credentials, shutdown, cancellation, and telemetry filtering.
@@ -38,8 +38,8 @@ Use one AbortController per run, increasing event sequence numbers, duplicate-re
 A workflow that pauses for the person (`run.waiting_user`) should also accept chat through `resume(runId, text)`, so every waiting state goes through `Harness.resume`. The pattern, shared by daily_cash (`electron/business/agentTurn.ts`) and document drafting (`electron/agent/canvas/turn.ts`):
 
 - One message is one model turn that returns one JSON decision, read with `parseModelJson` (`electron/agent/modelJson.ts`) and a zod schema. The model only proposes; the workflow validates and applies, and a failed or unclear turn keeps the waiting state and the person's input.
-- Always offer `reply` (answer from the waiting state's own evidence, never invent), the workflow's own changes, `cancel`, and `switch` (points at **작업 변경**; the turn never switches by itself).
-- A choice between named options (which workflow, which reference documents) goes to the decision model through `decideChoice` (`electron/agent/decision.ts`), never a free-form completion. Use `picksFrom` for several picks with a `none` criterion.
+- Always offer `reply` (answer from the waiting state's own evidence, never invent), the workflow's own changes, `cancel`, and `switch`. Return `SWITCH_WORKFLOW_HINT` so the person sees the available control and the current task stays open.
+- When Clef is enabled, runtime wires `decideChoice` (`electron/agent/decision.ts`) into workflow and reference selection. Use `picksFrom` for several picks with a `none` criterion.
 
 ## Connect an MCP provider
 

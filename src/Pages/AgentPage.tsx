@@ -18,6 +18,7 @@ import type { WorkFile } from "@app-types/WorkSource.types";
 import Navigation from "@Features/Sidebar/components/Navigation";
 import WorkflowLauncher from "@Features/Agent/components/WorkflowLauncher";
 import type { AppTab } from "@app-types/Navigation.types";
+import { CLEF_ENABLED } from "@config/workflow";
 import { useAgentApi } from "@Features/Agent/hooks/useAgentApi";
 import { useThreadMessages } from "@Features/Agent/hooks/useThreadMessages";
 import {
@@ -257,7 +258,7 @@ const AgentPage = (): React.JSX.Element => {
     );
   };
 
-  /** mode "auto" lets registered workflow descriptions pick the route; any other mode is a workflow ID. */
+  /** "auto" lets the Harness resolve $commands and the default workflow. */
   const startRequest = async (
     text: string,
     mode: string,
@@ -576,7 +577,7 @@ const AgentPage = (): React.JSX.Element => {
                   >
                     {workflowStatus}
                   </span>
-                  {activeRunId && !starting && (
+                  {CLEF_ENABLED && activeRunId && !starting && (
                     <button type="button" disabled={stopping || switching || view.phase === "routing" || canvas.phase === "routing"} onClick={() => setChangingWorkflow((value) => !value)}
                       aria-expanded={changingWorkflow} aria-controls="workflow-correction" className="rounded px-3 py-1 text-[#0066FF] disabled:opacity-40">
                       작업 변경
@@ -602,7 +603,7 @@ const AgentPage = (): React.JSX.Element => {
                     </button>
                   )}
                 </div>
-                {changingWorkflow && activeRunId && (
+                {CLEF_ENABLED && changingWorkflow && activeRunId && (
                   <form id="workflow-correction" onSubmit={(event) => void changeWorkflow(event)} className="mb-3 flex flex-wrap items-end gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] p-3">
                     <label className="flex-1 min-w-48 text-sm text-[#18181B] dark:text-[#FAFAFA]">
                       어떤 작업으로 바꿀까요?

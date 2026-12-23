@@ -13,7 +13,6 @@ let db: DatabaseSync;
 let workspaceId: string;
 beforeEach(() => { db = openAgentDb(":memory:"); workspaceId = ensureWorkspace(db).id; });
 afterEach(() => { db.close(); });
-const settings = () => ({ baseURL: "https://example.test", modelAlias: "clef" });
 const input = (text = "hello", mode?: string) => ({ workspaceId, threadId: createThread(db, workspaceId).id, text, mode });
 function workflow(id: string, kind = id, work?: (runId: string) => Promise<void>): AgentWorkflow {
   return { id, kind, description: `${id} task`,
@@ -26,11 +25,27 @@ function workflow(id: string, kind = id, work?: (runId: string) => Promise<void>
   };
 }
 function harness(flows: AgentWorkflow[], extra: Partial<HarnessOptions> = {}) {
-  return new Harness({ db, workflows: flows, route: async () => flows[0].id, routingSettings: settings, ...extra });
+  return new Harness({ db, workflows: flows, route: async () => flows[0].id, routingModelAlias: "clef", ...extra });
 }
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("request Harness", () => {
+  it("without routing, starts in chat and requires a target before cancelling a waiting workflow", async () => {
+    const chat = workflow("chat"), rag = workflow("rag", "agent");
+    const agent = new Harness({ db, workflows: [rag, chat] });
+    const { runId } = agent.start(input("안녕하세요", "auto"));
+    await agent.drain(runId);
+    expect(chat.start).toHaveBeenCalledOnce();
+    expect(readTrace(db, runId).some((event) => event.type === "model.started")).toBe(false);
+
+    await expect(agent.switchWorkflow(runId, "규정 찾아줘")).rejects.toMatchObject({ code: "TOOL_UNAVAILABLE" });
+    expect(chat.cancel).not.toHaveBeenCalled();
+    expect(getRun(db, runId)).toMatchObject({ kind: "chat", status: "waiting_user" });
+    await agent.switchWorkflow(runId, "$rag 규정 찾아줘");
+    await agent.drain(runId);
+    expect(rag.start).toHaveBeenCalledOnce();
+  });
+
   it("creates one cancellable request before routing and preserves its message across automatic handoff", async () => {
     const events: AgentStreamEvent[] = [];
     const chat = workflow("chat", "chat", async () => { throw new WorkflowHandoff("rag", "private evidence required"); });

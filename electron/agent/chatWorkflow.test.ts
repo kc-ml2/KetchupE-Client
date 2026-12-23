@@ -530,7 +530,7 @@ it("corrects chat to RAG through the real executors with one run, one user messa
     workflows: () => agent.routes(),
     profiles: { retrieval: {}, policy: DEFAULT_POLICY_PROFILE, answer: { modelAlias: "fixture", promptVersion: ANSWER_PROMPT_VERSION } }, activeCollections: () => ["work"], emit: (event) => agent.forward(event),
   });
-  const agent: Harness = new Harness({ db, routingSettings: () => ({ baseURL: "https://test.invalid", modelAlias: "clef" }), route: async () => "chat", emit: (event) => events.push(event),
+  const agent: Harness = new Harness({ db, emit: (event) => events.push(event),
     workflows: [
       { id: "chat", kind: "chat", description: "general", start: (request) => chat.startRun(request, "general"), cancel: async (id) => { chat.cancelRun(id); await chat.drain(id); } },
       { id: "rag", kind: "agent", description: "evidence", start: (request) => chat.startRun(request), resume: (id, text) => chat.resumeRun(id, text), cancel: async (id) => { chat.cancelRun(id); await chat.drain(id); } },

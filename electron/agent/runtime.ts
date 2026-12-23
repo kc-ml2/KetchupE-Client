@@ -18,6 +18,7 @@ import { WorkSourcesFlow, WORK_SOURCES_ROUTE } from "./workSourcesFlow.ts";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentStreamEvent, CollectionSummary, MaruStorageSummary } from "../../src/app-types/Agent.types.ts";
+import { CLEF_ENABLED } from "../../src/config/workflow.ts";
 import { CollectionWatchers } from "../collectionWatchers.ts";
 import { openAgentDb } from "../db/openAgentDb.ts";
 import { PIPELINE_PROFILE, type Collection } from "../tomato/tomato.ts";
@@ -27,7 +28,7 @@ import { Harness } from "./harness.ts";
 import { ChatWorkflow } from "./chatWorkflow.ts";
 import { CanvasFlow } from "./canvas/flow.ts";
 import { decideChoice } from "./decision.ts";
-import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE } from "./router.ts";
+import { CHAT_ROUTE, RAG_ROUTE, DOC_ROUTE, routeMessage } from "./router.ts";
 import type { StartRunInput, StartRunResult } from "../../src/app-types/Agent.types.ts";
 import { tomatoTools } from "./tools.ts";
 import { settingsBackedModelClient } from "./liveModelClient.ts";
@@ -94,7 +95,7 @@ export type RuntimeOptions = {
 
 export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
   const current = accountModelSettings(options.account.keys);
-  const decision = accountModelSettings(options.account.keys, "decision");
+  const decision = CLEF_ENABLED ? accountModelSettings(options.account.keys, "decision") : undefined;
   const db = openAgentDb(join(options.userData, "agent.sqlite"));
   ensureWorkspace(db);
   const tomato = new TomatoClient(options.workerPath, join(options.userData, "tomato"));
@@ -202,7 +203,7 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
         return maru.readDocument(document, signal);
       },
     },
-    decide: (state, question, signal) => decideChoice(decision, state, "reference", question, signal),
+    decide: decision ? (state, question, signal) => decideChoice(decision, state, "reference", question, signal) : undefined,
     // A file uploaded as a reference is indexed on its own, hidden from the person's collections.
     uploads: {
       ingest: async (path, signal) => {
@@ -267,7 +268,8 @@ export function startAgentRuntime(options: RuntimeOptions): AgentRuntime {
       cancel: (id: string) => getRunAction(db, id)?.type === "work_sources" ? workSourcesFlow.cancel(id) : workflow.cancel(id),
     })),
   ],
-    routingSettings: () => decision,
+    route: decision ? (text, routes, signal, context) => routeMessage(decision, text, signal, routes, context) : undefined,
+    routingModelAlias: decision?.modelAlias,
     authorizeThread: (threadId, signal) => maruAccess.authorizeThread(threadId, AbortSignal.any([signal, accessSignal()])),
     emit: options.emitAgentEvent,
     onSettled: (runId) => telemetry.exportRun(db, runId),

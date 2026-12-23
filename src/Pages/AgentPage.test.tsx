@@ -5,6 +5,9 @@ import { ThreadsProvider } from "@Contexts/ThreadsProvider";
 import type { AgentStreamEvent, KetchupEAgentAPI } from "@app-types/Agent.types";
 import AgentPage from "./AgentPage";
 
+const workflow = vi.hoisted(() => ({ CLEF_ENABLED: false }));
+vi.mock("@config/workflow", () => workflow);
+
 vi.mock("@Features/Sidebar/components/Sidebar", () => ({
   default: () => <><Link to="/agent">새 질문</Link><Link to="/agent/other">다른 대화</Link></>,
 }));
@@ -87,6 +90,7 @@ describe("입력창 위 워크플로 상태", () => {
     api.emit({ runId: "agent-run", seq: 1, type: "status", payload: { phase: "ANSWER" } });
     api.emit({ runId: "agent-run", seq: 2, type: "text_delta", payload: { text: "답변 내용" } });
     expect(within(bar).getByRole("status")).toHaveTextContent("답변 생성 중");
+    expect(within(bar).queryByRole("button", { name: "작업 변경" })).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "이어가기" })).not.toBeInTheDocument();
     fireEvent.click(within(bar).getByRole("button", { name: "작업 중단" }));
     await waitFor(() => expect(api.cancelRun).toHaveBeenCalledWith("agent-run"));
@@ -151,6 +155,7 @@ describe("입력창 위 워크플로 상태", () => {
     const api = setup({ runId: "canvas-run", kind: "canvas", status: "waiting_user" });
     const bar = screen.getByRole("group", { name: "워크플로 상태" });
     await waitFor(() => expect(within(bar).getByRole("status")).toHaveTextContent("참고 문서 선택 대기"));
+    expect(within(bar).queryByRole("button", { name: "작업 변경" })).not.toBeInTheDocument();
     fireEvent.click(within(bar).getByRole("button", { name: "이어가기" }));
     expect(screen.getByLabelText("참고 문서 선택")).toHaveFocus();
     fireEvent.click(within(bar).getByRole("button", { name: "작업 중단" }));
@@ -203,6 +208,7 @@ describe("입력창 위 워크플로 상태", () => {
 });
 
 afterEach(() => {
+  workflow.CLEF_ENABLED = false;
   delete window.agentAPI;
 });
 
@@ -274,7 +280,8 @@ describe("업무 탭의 계약서 작성 시작", () => {
 });
 
 
-it("실행 중 작업 변경을 요청하고 같은 run의 새 실행 상태를 표시한다", async () => {
+it("Clef를 켜면 실행 중 작업 변경을 요청하고 같은 run의 새 실행 상태를 표시한다", async () => {
+  workflow.CLEF_ENABLED = true;
   const api = setup({ runId: "agent-run", kind: "agent", status: "running" });
   const bar = screen.getByRole("group", { name: "워크플로 상태" });
   await waitFor(() => expect(within(bar).getByRole("status")).toHaveTextContent("다음 행동 결정 중"));
@@ -284,7 +291,7 @@ it("실행 중 작업 변경을 요청하고 같은 run의 새 실행 상태를 
   await waitFor(() => expect(api.switchWorkflow).toHaveBeenCalledWith("agent-run", "문서 작성이 아니라 엑셀 집계가 필요해요"));
   expect(api.startRun).not.toHaveBeenCalled();
   api.emit({ runId: "agent-run", seq: 1, type: "workflow_changed", payload: { threadId: "old-thread", kind: "excel_work" } });
-  api.emit({ runId: "agent-run", seq: 2, type: "ask_user", payload: { question: "파일을 선택하세요" } });
+  await act(async () => api.emit({ runId: "agent-run", seq: 2, type: "ask_user", payload: { question: "파일을 선택하세요" } }));
   expect(within(bar).getByRole("status")).toHaveTextContent("답변 대기");
   expect(screen.queryByRole("textbox", { name: "어떤 작업으로 바꿀까요?" })).not.toBeInTheDocument();
 });

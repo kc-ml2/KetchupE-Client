@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentStreamEvent, RunStatus } from "../../../src/app-types/Agent.types.ts";
 import type { AnchorCandidate, AnchorChoiceResumeContent, CanvasAtomicEditOp, CanvasEditOp, CanvasInterrupt, StartCanvasInput } from "../../../src/app-types/CanvasEdit.types.ts";
 import type { ContractCanvas } from "../../../src/app-types/Canvas.types.ts";
+import { SWITCH_WORKFLOW_HINT } from "../../../src/config/workflow.ts";
 import type { ChunkRecord, SourceRecord, TomatoSearch } from "../../tomato/tomato.ts";
 import { AgentError, LIMITS, type ExternalDocumentRef, type PolicyProfile } from "../contracts.ts";
 import { picksFrom, type DecideChoice } from "../decision.ts";
@@ -101,7 +102,6 @@ const MIN_ANCHOR_SCORE = 0.34;
 const ANCHOR_CONTEXT_MAX_CHUNKS = 40;
 const CANVAS_READY_MESSAGE = "문서 초안을 준비했습니다. 오른쪽 캔버스에서 확인하고 수정하세요.";
 const CHAT_HINT = "고칠 내용이나 궁금한 점은 채팅으로 말씀해 주세요.";
-const SWITCH_MESSAGE = "이 문서 작성을 그만두고 다른 작업으로 바꾸려면 입력창의 **작업 변경**을 사용해 주세요. 지금까지의 초안은 그대로 있습니다.";
 const TURN_FAILED_MESSAGE = "메시지를 처리하지 못했습니다. 초안과 선택 상태는 그대로 있습니다. 다시 말씀해 주시거나 화면에서 직접 진행해 주세요.";
 const REFERENCE_INSTRUCTIONS = `새로 작성할 문서 요청에 구조·조항·표현을 참고하기 가장 알맞은 기존 문서를 고르라.
 계약 유형(용역·위탁·매매·임대차·비밀유지 등)과 목적·상대방이 요청과 가까운 문서를 우선하고, 같은 수준이면 표준 양식을 우선한다.
@@ -290,7 +290,7 @@ export class CanvasFlow {
 
   /**
    * A chat message while the draft waits (reference choice or review): one model turn decides between answering, choosing
-   * references, editing, regenerating, undo/redo, finalizing, cancelling or pointing at **작업 변경**. A failed turn never
+   * references, editing, regenerating, undo/redo, finalizing, cancelling or explaining how to start another task. A failed turn never
    * loses the draft or the pending choice.
    */
   resume(runId: string, text: string): CanvasHandle {
@@ -630,7 +630,7 @@ export class CanvasFlow {
         this.restore(runId, trace, threadId, waiting, turn.message);
         return "reply";
       case "switch":
-        this.restore(runId, trace, threadId, waiting, SWITCH_MESSAGE);
+        this.restore(runId, trace, threadId, waiting, SWITCH_WORKFLOW_HINT);
         return "switch";
       case "cancel":
         setRunStatus(db, runId, "cancelled", "CANCELLED");

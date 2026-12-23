@@ -2,13 +2,19 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { validateAccountModels } from "./validateModels.ts";
 
+const workflow = vi.hoisted(() => ({ CLEF_ENABLED: false }));
+vi.mock("../../src/config/workflow.ts", () => workflow);
+
 const keys = { litellm: { base_url: "https://account.example/gateway", api_key: "account-secret" }, maru: { base_url: "https://account.example/maru", api_key: "maru-secret" }, mock: false };
 const config = { decision: { default: "clef-flash" }, generation: { default: "loki", document: "writer" } };
 const response = (ids: string[]) => Response.json({ data: ids.map(id => ({ id })) });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  workflow.CLEF_ENABLED = false;
+  vi.unstubAllGlobals();
+});
 
-it("accepts configured models even when the account exposes additional models", async () => {
-  const fetcher = vi.fn().mockResolvedValue(response(["clef-flash", "loki", "writer", "extra"]));
+it("accepts the generation models without requiring the disabled Clef model", async () => {
+  const fetcher = vi.fn().mockResolvedValue(response(["loki", "writer", "extra"]));
   vi.stubGlobal("fetch", fetcher);
   await expect(validateAccountModels(keys, config)).resolves.toBeUndefined();
   expect(fetcher).toHaveBeenCalledTimes(1);
@@ -16,9 +22,10 @@ it("accepts configured models even when the account exposes additional models", 
   expect(fetcher.mock.calls[0][1].headers.Authorization).toBe("Bearer account-secret");
 });
 
-it("reports all missing categories and compares IDs case-sensitively", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(["clef-flash", "Loki"])));
-  await expect(validateAccountModels(keys, config)).rejects.toThrow("generation.default=loki, generation.document=writer");
+it("reports all missing categories including Clef when enabled and compares IDs case-sensitively", async () => {
+  workflow.CLEF_ENABLED = true;
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(["Loki"])));
+  await expect(validateAccountModels(keys, config)).rejects.toThrow("decision.default=clef-flash, generation.default=loki, generation.document=writer");
 });
 
 it("checks the effective document default when the override is omitted", async () => {

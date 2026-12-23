@@ -6,6 +6,7 @@ import type { AgentStreamEvent } from "../../src/app-types/Agent.types.ts";
 import type { BusinessAction, BusinessArtifact, BusinessField, BusinessInput, FileSearch } from "../../src/app-types/BusinessTool.types.ts";
 import type { WorkFile } from "../../src/app-types/WorkSource.types.ts";
 import { REVISE_REQUEST_TEXT } from "../../src/app-types/BusinessTool.types.ts";
+import { SWITCH_WORKFLOW_HINT } from "../../src/config/workflow.ts";
 import { appendMessage, getRun, getRunAction, setRunStatus } from "../agent/store.ts";
 import { TraceWriter } from "../agent/trace.ts";
 import type { TraceEventType } from "../agent/contracts.ts";
@@ -262,7 +263,7 @@ export class BusinessFlow {
       decision = parsed.kind;
       if (parsed.kind === "reply") this.say(runId, parsed.message);
       else if (parsed.kind === "cancel") this.cancel(runId);
-      else if (parsed.kind === "switch") this.say(runId, "이 작업을 그만두고 다른 작업으로 바꾸려면 입력창의 **작업 변경**을 사용해 주세요. 지금까지 입력한 내용은 그대로 있습니다.");
+      else if (parsed.kind === "switch") this.say(runId, SWITCH_WORKFLOW_HINT);
       else {
         const values = parsed.kind === "retry" ? job.input.values : applyPatch(job.fields, job.input.values, parsed.patch, editable);
         changed = Object.keys(values).filter((key) => values[key] !== job.input.values[key]);

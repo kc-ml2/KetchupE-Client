@@ -51,7 +51,7 @@ userData/
 
 ## 배포와 확인
 
-모든 앱 LLM 연결은 로그인 broker의 주소·키만 사용한다. 모델 이름은 `llm.config.yaml`에서 `decision.default`, `generation.default`, `generation.document`로 지정한다. 기존 Clef 호출은 decision(`/v1/systemone`), 나머지 채팅 API 호출은 generation이다. 모델/API 환경변수는 앱 연결을 덮어쓰지 않는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 독립 smoke/probe 스크립트의 환경변수는 유지한다. Trolley와 telemetry 설정은 이 키 발급 API의 대상이 아니다.
+모든 앱 LLM 연결은 로그인 broker의 주소·키만 사용한다. 모델 이름은 `llm.config.yaml`에서 `decision.default`, `generation.default`, `generation.document`로 지정한다. 현재 [워크플로 설정](../src/config/workflow.ts)에서 Clef를 꺼 두어 로그인 시 생성 모델만 검사하고 `/v1/systemone`을 호출하지 않는다. 모델/API 환경변수는 앱 연결을 덮어쓰지 않는다. YAML은 main 번들에 포함되므로 변경 후 개발 서버 재시작 또는 배포 재빌드가 필요하다. 독립 smoke/probe 스크립트의 환경변수는 유지한다. Trolley와 telemetry 설정은 이 키 발급 API의 대상이 아니다.
 
 로컬 검증: Node 22.5 이상에서 `npm test -- --run`, `npm run typecheck:electron`, `npm run build`.
 
@@ -59,7 +59,7 @@ userData/
 
 - 실제 이메일 코드 발송·오입력·만료·요청 제한의 오류 형식(명세에는 422만 정의됨).
 - 기존 사용자 재로그인의 동일 키 반환, 실제 `mock: false` 응답.
-- `/gateway/v1/models`, 생성 모델, `/gateway/v1/systemone`의 사용자별 권한·로그.
+- `/gateway/v1/models`와 생성 모델의 사용자별 권한·로그. Clef를 다시 켤 때는 `/gateway/v1/systemone`도 확인한다.
 - MARU bearer 인증, 검색 응답, 다운로드 origin, 서로 다른 그룹과 권한 철회 후 재검증.
 - macOS·Windows OS 암호화 저장과 새 설치본 로그인 복원.
 

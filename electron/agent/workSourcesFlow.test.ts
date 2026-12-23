@@ -11,7 +11,7 @@ it("persists input requests independently of the executor instance and excludes 
   try {
     const workspace = ensureWorkspace(db); const thread = createThread(db, workspace.id);
     const flow = new WorkSourcesFlow(db, () => undefined);
-    const dispatcher = new Harness({ db, workflows: [{ ...DAILY_CASH_ROUTE, kind: "daily_cash", start: (input) => flow.start(input, "daily_cash"), resume: (id, text) => flow.resume(id, text), cancel: (id) => flow.cancel(id) }], route: async () => "daily_cash", routingSettings: () => ({ baseURL: "https://example.test", modelAlias: "clef" }) });
+    const dispatcher = new Harness({ db, workflows: [{ ...DAILY_CASH_ROUTE, kind: "daily_cash", start: (input) => flow.start(input, "daily_cash"), resume: (id, text) => flow.resume(id, text), cancel: (id) => flow.cancel(id) }], route: async () => "daily_cash" });
     const result = await dispatcher.start({ threadId: thread.id, workspaceId: workspace.id, text: "오늘 자금일보 만들어줘" });
     await dispatcher.drain(result.runId);
     result.action = getRunAction(db, result.runId);

@@ -29,7 +29,7 @@ When a model client is configured, a chat message sent to a waiting fixed-input 
 - `set_inputs` is a typed patch merged per field kind (`movements`, account rows, cash rows, `confirm`, `select`, number, date, text) into the stored answers and submitted through the normal path. Required checks are relaxed for follow-up fields so a partial answer reaches the tool, which asks again for what is missing. Earlier follow-up answers may be revised; base fields and source files stay locked after the first run.
 - A field marked `manualOnly` (Daily Cash's final `review`) and a confirmation that is not currently being asked can never be set from chat.
 - A model failure, an invalid decision, or a reply that arrives after cancellation changes nothing: the card and answers stay.
-- `switch` currently only points the person to the existing **작업 변경** control.
+- `switch` keeps the task open and points to **새 질문** while **작업 변경** is hidden.
 
 After an answer, execution starts again from the beginning with accumulated values and the checkpoint. Reuse cached external observations. Keep calculations deterministic; do not perform payments, postings, or other irreversible remote writes in this contract.
 
@@ -51,7 +51,7 @@ A new message routed to a fixed-input tool whose result this thread already comp
 - Artifacts are saved without overwriting under `userData/business-output/<artifact-id>/`. Only validated, DB-registered artifacts appear in chat; opening rechecks their hashes. Audit records retain checks and applied external data, excluding credentials.
 - A tool with `updateSource` replaces the selected workbook on disk. `WorkSources.replace` first copies the current file to `<name>.xlsx.bak` beside it (one copy, overwritten by the next replacement) and refuses to replace if the copy fails; the completion message names the copy.
 - A tool that declares `telemetry: "trajectory"` (currently Daily Cash) exports each run to central telemetry: stop codes, steps, field keys, decisions, counts and timings as written, plus what was said (request, chat messages, model replies, questions and error messages) under the telemetry content mode — hashed in `ops` (the default), redacted in `redacted_eval`, as written in `internal_full`. That text can contain amounts and account names. File names, paths and patch values are not exported as fields. `BusinessFlow.mark()` is the only writer and `buildBusinessTrace` in [telemetry.ts](../electron/agent/telemetry.ts) the only reader. Other tools stay local-only. See [the plan, §8](../DAILY_CASH_AGENTIC_IMPLEMENTATION_PLAN.md).
-- Raw source workbooks are not sent to the routing model or telemetry. Requests and recent user messages do reach the routing model. Source snapshots, historical code replay, and automatic artifact cleanup are not implemented; deleting a conversation does not delete output files.
+- Raw source workbooks are not sent to the routing model or telemetry. The routing model receives requests and recent messages only when enabled. Source snapshots, historical code replay, and automatic artifact cleanup are not implemented; deleting a conversation does not delete output files.
 
 ## Daily Cash
 
