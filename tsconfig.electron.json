@@ -15,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node"]
   },
-  "include": ["electron", "bench", "scripts"]
+  "include": ["electron", "bench", "scripts", "vite.web.config.ts"]
 }

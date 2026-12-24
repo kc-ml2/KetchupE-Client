@@ -1,39 +1,42 @@
 {
   "name": "KetchupE",
   "private": true,
-  "version": "3.0.29",
+  "version": "4.0.0",
   "license": "MIT",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "dev:electron": "vite",
+    "build:web": "vite build --config vite.web.config.ts --outDir dist-web",
+    "dev:web": "vite --config vite.web.config.ts",
     "build": "tsc -b && vite build",
     "build:electron": "tsc -b && vite build && electron-builder",
     "build:electron:win": "npm install --include=optional --os=win32 --cpu=x64 && npm run build && electron-builder --win --x64",
+    "build:electron:mac": "npm run build && electron-builder --mac --arm64",
+    "build:electron:mac:x64": "npm run build && electron-builder --mac --x64",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest",
     "test:ui": "vitest --ui",
     "test:coverage": "vitest --coverage",
-    "test:electron": "vitest run electron",
+    "probe:caper": "vite-node scripts/caper-live-check.ts",
+    "parity:daily-cash": "vite-node scripts/daily-cash-parity.ts",
+    "check:daily-cash-production": "vite-node scripts/daily-cash-production-fixture.ts",
     "typecheck:electron": "tsc -p tsconfig.electron.json",
-    "smoke:models": "vite-node scripts/model-smoke.ts",
-    "eval:daily-cash-chat": "vite-node scripts/daily-cash-chat-eval.ts",
-    "probe:maru": "vite-node scripts/maru-probe.ts"
+    "check:electron-build": "node scripts/check-electron-build.mjs",
+    "check:cash-events": "vite-node scripts/daily-cash-erp-events.ts",
+    "server": "vite-node scripts/start-server.ts",
+    "server:cert": "vite-node scripts/pki.ts init",
+    "server:renew": "vite-node scripts/pki.ts renew",
+    "client:issue": "vite-node scripts/pki.ts issue",
+    "client:list": "vite-node scripts/pki.ts list",
+    "client:revoke": "vite-node scripts/pki.ts revoke"
   },
   "build": {
     "appId": "com.kcml2.ketchupe",
     "productName": "KetchupE",
     "artifactName": "${name}-${version}-${arch}.${ext}",
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "kc-ml2",
-        "repo": "KetchupE-Client",
-        "releaseType": "release"
-      }
-    ],
     "directories": {
       "output": "release",
       "buildResources": "electron/assets"
@@ -51,14 +54,6 @@
       {
         "from": "electron/assets/icon.ico",
         "to": "icon.ico"
-      },
-      {
-        "from": "third-party-licenses",
-        "to": "third-party-licenses"
-      },
-      {
-        "from": "THIRD_PARTY_NOTICES.md",
-        "to": "THIRD_PARTY_NOTICES.md"
       }
     ],
     "mac": {
@@ -67,9 +62,6 @@
       "hardenedRuntime": true,
       "entitlements": "electron/assets/entitlements.mac.plist",
       "entitlementsInherit": "electron/assets/entitlements.mac.plist",
-      "extendInfo": {
-        "NSAppleEventsUsageDescription": "일일자금일보를 재계산하고 이미지로 출력하기 위해 Microsoft Excel을 제어합니다."
-      },
       "notarize": true,
       "target": [
         {
@@ -101,56 +93,39 @@
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false
-    },
-    "asarUnpack": [
-      "node_modules/@img/**",
-      "node_modules/sharp/**",
-      "node_modules/@hyzyla/pdfium/**"
-    ]
+    }
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^3.0.43",
-    "@hyzyla/pdfium": "2.1.13",
-    "@modelcontextprotocol/client": "^2.0.0",
+    "@earendil-works/chord": "^1.9.1",
+    "@earendil-works/pi-ai": "^1.9.1",
+    "@earendil-works/pi-durable": "^1.9.1",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@xmldom/xmldom": "0.9.12",
-    "agentation": "^2.3.2",
-    "ai": "^7.0.92",
     "decimal.js": "10.5.0",
-    "echarts": "6.1.0",
-    "electron-updater": "^6.8.3",
+    "dotenv": "^18.0.10",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",
-    "pptxgenjs": "4.0.1",
-    "quickjs-emscripten": "0.32.0",
-    "react": "^19.0.0",
-    "react-device-detect": "^2.2.3",
-    "react-dom": "^19.0.0",
-    "react-hot-toast": "^2.5.2",
-    "react-icons": "^5.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.5.2",
-    "rehype-raw": "^7.0.0",
-    "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
-    "sharp": "^0.35.0",
-    "ssf": "0.11.2",
-    "yaml": "^2.9.1",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
-    "@types/jsdom": "21.1.7",
+    "@types/dotenv": "^6.1.1",
+    "@types/jsdom": "^21.1.7",
     "@types/node": "^22.15.2",
-    "@types/react": "^19.1.4",
-    "@types/react-dom": "^19.1.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/ui": "^3.1.4",
+    "@vitest/ui": "^3.2.7",
     "autoprefixer": "^10.4.21",
     "electron": "^39.0.0",
     "electron-builder": "^26.8.1",
@@ -166,13 +141,18 @@
     "vite": "^6.3.5",
     "vite-plugin-electron": "^0.29.0",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^3.1.4"
+    "vitest": "^3.2.7"
   },
   "overrides": {
-    "adm-zip": "^0.6.0",
     "sharp": "^0.35.0"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.19.0"
+  },
+  "allowScripts": {
+    "electron-winstaller": false,
+    "electron": true,
+    "esbuild": true,
+    "fsevents": true
   }
 }
