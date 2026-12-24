@@ -1,0 +1,66 @@
+{
+  "workDate": "2026-10-14",
+  "reportDate": "2026-10-13",
+  "priorSheet": "261012",
+  "sourceDate": "2026-10-13",
+  "rates": {
+    "date": "2026-10-13",
+    "requestedDate": "2026-10-13",
+    "round": "1",
+    "publishedAt": "테스트 고시",
+    "source": "fixture-only",
+    "fetchedAt": "2026-10-14T00:00:00Z",
+    "responseHash": "fixture",
+    "perUnit": { "USD": "1400", "JPY": "9.5", "CNY": "200" }
+  },
+  "bindings": {
+    "140013557434:KRW": "H10",
+    "TEST-TERM:KRW": "H51"
+  },
+  "previousOverrides": null,
+  "cashChanges": null,
+  "actual": [
+    {
+      "date": "2026-10-13",
+      "direction": "in",
+      "description": "정기예금 만기 원금",
+      "party": "기업은행 테스트",
+      "amount": "10000",
+      "source": "계획.xlsx/세부계획(원화,외화)!G7",
+      "account": "H10"
+    },
+    {
+      "date": "2026-10-13",
+      "direction": "out",
+      "description": "소모품 지급",
+      "party": "가상문구",
+      "amount": "1000",
+      "source": "계획.xlsx/세부계획(원화,외화)!L7",
+      "account": "H10"
+    }
+  ],
+  "plan": [
+    {
+      "date": "2026-10-14",
+      "direction": "out",
+      "description": "익일 지급 계획",
+      "party": "가상상사",
+      "amount": "2000",
+      "source": "계획.xlsx/세부계획(원화,외화)!L8"
+    }
+  ],
+  "differences": [],
+  "deposits": [],
+  "depositDifferences": [],
+  "newDeposits": [],
+  "matured": ["일보 H51: 10000 감소, 만기 2026-10-13"],
+  "kcTotal": "109000",
+  "kcTotalSource": "Sheet1!O4",
+  "sources": {
+    "previousReport": [{ "name": "전일일보.xlsx", "fingerprint": "전일일보.xlsx" }],
+    "weeklyPlans": [{ "name": "계획.xlsx", "fingerprint": "계획.xlsx" }],
+    "cashStatus": [{ "name": "261013_자금현황표[KC].xlsx", "fingerprint": "261013_자금현황표[KC].xlsx" }]
+  },
+  "outputEngine": "Excel",
+  "fallbackReason": null
+}

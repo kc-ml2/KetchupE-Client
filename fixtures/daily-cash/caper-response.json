@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "data": {
+    "rowCount": 2,
+    "truncated": false,
+    "rows": [
+      {
+        "FINPRODUCT_CD": "140013557434",
+        "FINPRODUCT_NM": "신한_입출금_지주_원화",
+        "FINPRODUCT_NO": "TEST-CASH",
+        "PARTNER_NM": "신한은행 테스트",
+        "EXCH_CD": "KRW",
+        "NM_TP_DEPOSIT": "보통예금",
+        "AM_BASICS2": 100000,
+        "ACNT_IAMT_AMT2": 10000,
+        "AM_WITHDRAW2": 1000,
+        "AM_FINAL2": 109000,
+        "BLNC_AMT": 109000,
+        "AM_FINAL": 109000,
+        "JOIN_DT": null,
+        "END_DT": null
+      },
+      {
+        "FINPRODUCT_CD": "TEST-TERM",
+        "FINPRODUCT_NM": "원화정기예금_기업",
+        "FINPRODUCT_NO": "TEST-TERM",
+        "PARTNER_NM": "기업은행 테스트",
+        "EXCH_CD": "KRW",
+        "NM_TP_DEPOSIT": "정기예금",
+        "AM_BASICS2": 10000,
+        "ACNT_IAMT_AMT2": 0,
+        "AM_WITHDRAW2": 10000,
+        "AM_FINAL2": 0,
+        "BLNC_AMT": 0,
+        "AM_FINAL": 0,
+        "JOIN_DT": "20251013",
+        "END_DT": "20261013"
+      }
+    ]
+  }
+}
