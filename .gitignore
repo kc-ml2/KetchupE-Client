@@ -14,7 +14,9 @@ dist-electron
 *.local
 build
 release
-/fixtures/
+# Only the reviewed synthetic Daily Cash golden fixture is tracked.
+/fixtures/*
+!/fixtures/daily-cash/
 
 # Editor directories and files
 .vscode/*
@@ -29,11 +31,11 @@ release
 .env
 .env.*
 !.env.sample
+/config.json
 
 .cursor/*
 .claude/*
 .duo/
-.venv/
 
 # Downloaded model and build caches
 /Xenova/
@@ -42,3 +44,11 @@ release
 
 # Local verification output (real report data)
 /outputs/
+
+# Private Caper contracts and real ERP response fixtures
+/private/
+*.ketchup
+*.key
+.ketchupe-pki/
+client-keys.txt
+dist-web/

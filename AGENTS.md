@@ -1,6 +1,6 @@
 # Project Context
 
-- see @docs/KETCHUPE_V3_ARCHITECTURE.md
+- 로컬 에이전트 클라이언트: React + Vite + Electron + pi-durable
 
 ---
 
@@ -8,13 +8,17 @@
 
 - Framework: React.js 19
 - Build Tool: Vite 6
-- Language: TypeScript 5.9.3
-- Styling: Tailwind CSS 4.1.6
+- Language: TypeScript 5.9
+- Styling: Tailwind CSS 3
+- Agent Harness: @earendil-works/pi-durable
+- LLM API: @earendil-works/pi-ai (OpenAI compatible)
+- Desktop: Electron 39
 
 # Commands
 
 - `npm run dev`: Start the development server
 - `npm run build`: Build for production
+- `npm run build:electron`: Package with electron-builder
 
 # Code Style
 

@@ -1,0 +1,11 @@
+{
+  "server": { "host": "127.0.0.1", "port": 8443, "webPort": 8080 },
+  "llm": { "baseUrl": "https://heimdall.ml2-alpha.com/v1", "model": "ketchupe" },
+  "maru": {
+    "baseUrl": "http://127.0.0.1:8000/mcp",
+    "keyFiles": { "kc": "~/.ketchupe/kc.key" },
+    "storages": { "finance": "kc-finance" }
+  },
+  "caper": { "baseUrl": "https://caper.kct.co.kr" },
+  "groupware": { "cdpUrl": "http://127.0.0.1:19222" }
+}
