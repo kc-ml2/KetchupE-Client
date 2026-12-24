@@ -3,75 +3,49 @@ import react from "@vitejs/plugin-react";
 import tsconfigPaths from "vite-tsconfig-paths";
 import electron from "vite-plugin-electron";
 
+// Electron 39의 Node 22에서는 node:sqlite가 아직 experimental 이라 실행마다 경고를 stderr로 출력한다.
+if (!(process.env.NODE_OPTIONS ?? "").includes("--disable-warning")) {
+  process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --disable-warning=ExperimentalWarning`.trim();
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tsconfigPaths(),
       electron([
-      {
-        // Main process entry file
-        entry: "electron/main.ts",
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: {
-              external: ["electron", "electron-updater", "node:sqlite", "exceljs", "sharp", "@hyzyla/pdfium", "jszip", "@xmldom/xmldom", "pptxgenjs"],
-            },
-          },
-        },
-      },
-      {
-        entry: "electron/workers/workbook.worker.ts",
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: { external: ["electron", "exceljs", "sharp", "@hyzyla/pdfium", "jszip", "@xmldom/xmldom", "pptxgenjs"], output: { format: "es" } },
-          },
-        },
-      },
-      {
-        entry: "electron/workers/business.worker.ts",
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: { external: ["electron", "exceljs", "sharp", "@hyzyla/pdfium", "jszip", "@xmldom/xmldom", "pptxgenjs"], output: { format: "es" } },
-          },
-        },
-      },
-      {
-        entry: "electron/workers/excel.worker.ts",
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: { external: ["electron", "exceljs", "sharp", "quickjs-emscripten", "jszip", "@xmldom/xmldom", "pptxgenjs"], output: { format: "es" } },
-          },
-        },
-      },
-      {
-        // Preload scripts - use plain JS to avoid ESM issues
-        entry: "electron/preload.js",
-        onstart(options) {
-          // Notify the Renderer-Process to reload the page when the Preload-Scripts build is complete
-          options.reload();
-        },
-        vite: {
-          build: {
-            outDir: "dist-electron",
-            rollupOptions: {
-              external: ["electron"],
-              output: {
-                format: "cjs",
+        {
+          entry: "electron/main.ts",
+          vite: {
+            build: {
+              outDir: "dist-electron",
+              rollupOptions: {
+                external: ["electron", "node:sqlite"],
               },
             },
           },
         },
-      },
+        {
+          entry: "electron/preload.js",
+          onstart(options) {
+            options.reload();
+          },
+          vite: {
+            build: {
+              outDir: "dist-electron",
+              rollupOptions: {
+                external: ["electron"],
+                output: {
+                  format: "cjs",
+                },
+              },
+            },
+          },
+        },
       ]),
     ],
     build: {
       outDir: "dist",
-      // 구형 WebKit(회사 모바일앱 인앱 웹뷰 등) 호환을 위해 빌드 타깃을 낮춤
       target: ["es2019", "safari13"],
     },
   };
